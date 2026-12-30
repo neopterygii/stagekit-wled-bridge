@@ -136,7 +136,8 @@ const edits = (() => {
       }
       clearTimeout(job.timer);
       job.accepted = true;
-      if (field.path) {
+      // A short check can end between snapshots, even before the POST reply.
+      if (field.path || job.body.action === 'beat_check') {
         job.timer = setTimeout(() => {
           if (active()) finish(job, 'Status did not match within 3 s.');
         }, 3000);

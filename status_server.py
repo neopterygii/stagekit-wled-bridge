@@ -15,6 +15,7 @@ import time
 from http import HTTPStatus
 from typing import NamedTuple
 
+import beat_check
 from dashboard import STATUS_HTML
 from protocol.yarg_packet import (
     CueByte, BeatByte, SceneIndexByte, StrobeSpeed, CameraCutSubject,
@@ -194,6 +195,7 @@ class StatusTracker:
         # Why the last test pattern ended without the operator stopping it:
         # "timeout", "yarg", or "" while one runs or after a manual stop.
         self.test_ended = ""
+        self.beat_check = None
         # One-shot inputs (beat, bonus_effect, keyframe) the protocol is
         # ignoring because they read "set" on every datagram — the signature of
         # a datagram layout that shifted under the parser. Rebound, never
@@ -431,6 +433,7 @@ class StatusTracker:
             "test_active": test,
             "test_pattern": self.test_pattern,
             "test_ended": self.test_ended,
+            "beat_check_supported": True,
             "scene": _SCENE_NAMES.get(self.scene, "Unknown"),
             "scene_id": self.scene,
             "auto_gen": self.auto_gen,
@@ -452,6 +455,8 @@ class StatusTracker:
             # so the dashboard needs no second request to fill its version line.
             "version": BUILD_INFO,
         }
+        if self.beat_check is not None:
+            d["beat_check"] = self.beat_check
         if power is not None:
             d["wled_power"] = power
         if settings:
@@ -575,6 +580,88 @@ class StatusServer:
             self._beat_task.cancel()
             self._beat_task = None
 
+    def _send_test_beat(self, value):
+        self.engine.on_beat(value)
+        self.tracker.on_beat(value)
+
+    def _check_output_ready(self):
+        render = self.tracker.render_thread
+        return (self.wled_power is not None and self.wled_power.output_enabled
+                and render is not None and render.is_alive() and self.tracker.output_live)
+
+    def _check_edge(self, beat, name, cue, value):
+        if (beat - 1) % beat_check.BEATS_PER_CUE == 0:
+            self.engine.on_cue(cue)
+            self.tracker.on_cue(cue)
+        self._send_test_beat(value)
+        self.wled_power.on_test_activity()
+        self.tracker.beat_check = {"phase": "running", "cue": name, "beat": beat}
+
+    async def _run_beat_check(self, requested_at):
+        task = _current_task()
+
+        def ready():
+            if self._beat_task is not task:
+                raise asyncio.CancelledError
+            if self.tracker.connected:
+                self._end_test("yarg")
+                raise asyncio.CancelledError
+            return self._check_output_ready()
+
+        reason = "unavailable"
+        try:
+            # Leave time for the last fade frame and the configured delay, even
+            # when the previous sender disappeared in the middle of a pause.
+            lead_in = 0.0
+            if self.settings is not None:
+                lead_in = (self.settings.fade_seconds_for_cue(CueByte.NO_CUE)
+                           + self.settings.output_delay_ms / 1000 + 2 / self.settings.fps)
+            reason = await beat_check.run(self._clock, asyncio.sleep, ready, lead_in,
+                                          self._check_edge, requested_at)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if self._beat_task is task:
+                self._end_test(reason)
+
+    def _reset_check(self):
+        # Reset receiver change gates even on manual stop or completion. The
+        # next sender can repeat every byte it sent before this check.
+        if self.on_yarg_takeover is not None:
+            self.on_yarg_takeover()
+        self.engine.reset_for_beat_check()
+        self.tracker.on_cue(CueByte.NO_CUE)
+        self.tracker.on_paused(False)
+        self.tracker.on_fog(False)
+        self.tracker.on_star_power(False, 0.0, 0)
+        self.tracker.on_venue_size(VenueSizeByte.NO_VENUE)
+        self.tracker.on_song_section(SongSectionByte.NONE)
+        self.tracker.on_camera_cut(0, 0)
+
+    def _check_cancelled(self, task):
+        # Cancellation before the first event-loop turn skips the coroutine's
+        # finally block. A Stop or handover has already dropped its reference.
+        if task.cancelled() and self._beat_task is task:
+            self._end_test("unavailable")
+
+    def _start_beat_check(self):
+        render = self.tracker.render_thread
+        if self.tracker.test_active or self._owns_strobe:
+            return 409, "Stop the current test or strobe first"
+        if ((self.settings and self.settings.effect_enabled("calibration"))
+                or (render and render.calibrating)):
+            return 409, "End the calibration flash first"
+        self._reset_check()
+        self.tracker.test_active = True
+        self.tracker.test_pattern = "beat_check"
+        self.tracker.test_ended = ""
+        self.tracker.beat_check = {"phase": "starting", "cue": beat_check.CUES[0][0], "beat": None}
+        self._beat_task = asyncio.ensure_future(self._run_beat_check(self._clock()))
+        self._beat_task.add_done_callback(self._check_cancelled)
+        if self.wled_power:
+            self.wled_power.on_test_activity()
+        return 200, "Starting beat check"
+
     async def _run_test_beats(self, bpm: float):
         """Fires alternating MEASURE/STRONG beats and periodic keyframes at the given BPM."""
         from protocol.yarg_packet import KeyframeByte
@@ -592,8 +679,7 @@ class StatusServer:
                 beat_count += 1
                 beat_type = BeatByte.MEASURE if beat_count % 4 == 0 else BeatByte.STRONG
                 if self.engine:
-                    self.engine.on_beat(beat_type)
-                    self.tracker.on_beat(beat_type)
+                    self._send_test_beat(beat_type)
                 # A running test pattern is activity in exactly the sense the
                 # idle grace period means — a live stream of frames someone is
                 # watching. Ticking it here rather than once when the pattern
@@ -636,7 +722,10 @@ class StatusServer:
         self.tracker.test_pattern = ""
         self.tracker.test_ended = reason
         self._owns_strobe = False
-        if reason == "yarg" and self.on_yarg_takeover is not None:
+        if self.tracker.beat_check is not None:
+            self.tracker.beat_check = None
+            self._reset_check()
+        elif reason == "yarg" and self.on_yarg_takeover is not None:
             # YARG's cue may already be in the engine, with the protocol's
             # change detector holding the same byte. Clearing the engine alone
             # would leave the strip dark until YARG's cue next changed.
@@ -660,6 +749,10 @@ class StatusServer:
         # always allowed; anything that would change the light is not.
         if action != "stop" and self.tracker.connected:
             return 409, "YARG is sending; test controls are disabled while it plays"
+        if action != "stop" and self.tracker.beat_check is not None:
+            return 409, "Stop the beat check first"
+        if action == "beat_check":
+            return self._start_beat_check()
         try:
             bpm = float(body.get("bpm", 120))
         except (ValueError, TypeError):
@@ -729,6 +822,10 @@ class StatusServer:
 
     def _handle_settings_action(self, body: dict) -> tuple[int, str]:
         """Process a settings update request."""
+        effects = body.get("effects")
+        if (self.tracker.beat_check is not None and isinstance(effects, dict)
+                and effects.get("calibration") is True):
+            return 409, "Stop the beat check before starting calibration"
         if self.settings is None:
             return 500, "Settings not connected"
         if not body:

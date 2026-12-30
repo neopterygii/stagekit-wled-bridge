@@ -305,3 +305,59 @@ def test_zero_alignment_and_local_end_focus(tmp_path):
     assert els["wifi-info"]["text"].endswith("6")
     assert states["ended"]["focus"] == "test-note"
     assert states["dark"]["focus"] == "flash-note"
+
+
+def test_beat_check_capability_controls_and_status(tmp_path):
+    old = idle_snapshot()
+    old.pop("beat_check_supported", None)
+    ready = dict(old, beat_check_supported=True)
+    starting = dict(running(), beat_check_supported=True, test_pattern="beat_check",
+                    beat_check={"phase": "starting", "cue": "Warm Automatic", "beat": None})
+    moving = dict(starting, beat_check={"phase": "running", "cue": "Cool Automatic", "beat": 9})
+    states = scenario(tmp_path, [
+        {"hash": "#check"}, push(old, "old"), event("start-beat-check"),
+        push(ready, "ready"), event("start-beat-check"), push(starting, "starting"),
+        push(moving, "moving"), edit(90, "test-bpm"), event("start-test"),
+        event("strobe-off"), event("start-beat-check"), event("stop-here", save="sent"),
+        push(dict(ready, test_ended="complete"), "done"),
+    ], routes={TEST: OK["body"]})
+    assert states["old"]["elements"]["beat-check"]["hidden"]
+    assert not states["ready"]["elements"]["start-beat-check"]["disabled"]
+    assert "Starting…" in states["starting"]["elements"]["active-test"]["text"]
+    view = states["moving"]["elements"]
+    assert "Cool Automatic · Beat 9 of 24 · 120 BPM" in view["active-test"]["text"]
+    for key in ("test-bpm", "start-test", "pattern", "strobe-off", "strobe-fast", "start-beat-check"):
+        assert view[key]["disabled"]
+    assert not view["stop-here"]["hidden"]
+    assert posts(states["sent"]) == [(TEST, {"action": "beat_check"}), (TEST, {"action": "stop"})]
+    assert states["done"]["elements"]["test-note"]["text"] == "Beat check complete"
+
+
+def test_beat_check_conflicts_and_unavailable(tmp_path):
+    idle = dict(idle_snapshot(), beat_check_supported=True)
+    flash = copy.deepcopy(idle)
+    flash["settings"]["effects"]["calibration"] = True
+    starting = dict(running(), beat_check_supported=True, test_pattern="beat_check",
+                    beat_check={"phase": "starting", "cue": "Warm Automatic", "beat": None})
+    states = scenario(tmp_path, [
+        push(dict(live_snapshot(), beat_check_supported=True)), event("start-beat-check"),
+        push(flash), event("start-beat-check"), push(dict(idle, strobe_hz=2)), event("start-beat-check"),
+        push(dict(running(), beat_check_supported=True)), event("start-beat-check", save="blocked"),
+        push(starting), push(dict(idle, test_ended="unavailable"), "end"),
+    ])
+    assert posts(states["blocked"]) == []
+    assert states["end"]["elements"]["test-note"]["text"] == "Output unavailable"
+
+
+def test_check_finishing_before_post_reply_does_not_lock_the_picker(tmp_path):
+    ready = dict(idle_snapshot(), beat_check_supported=True)
+    states = scenario(tmp_path, [
+        push(ready), event("start-beat-check"),
+        push(dict(running(), beat_check_supported=True, test_pattern="beat_check",
+                  beat_check={"phase": "starting", "cue": "Warm Automatic", "beat": None})),
+        push(dict(ready, test_ended="unavailable")), {"advance": 200},
+        push(dict(ready, test_ended="unavailable")), {"advance": 2000}, push(ready), {"advance": 1001},
+        push(ready, "again"),
+    ], responses={TEST: [dict(OK, delay=100)]})
+    assert not states["again"]["elements"]["start-beat-check"]["disabled"]
+    assert posts(states["again"]) == [(TEST, {"action": "beat_check"})]
