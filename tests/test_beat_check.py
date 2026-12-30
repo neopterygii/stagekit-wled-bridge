@@ -320,3 +320,39 @@ def test_small_jitter_does_not_shift_the_next_deadline(monkeypatch):
         assert r.engine._beat_count == 3
         r.server._handle_test_action({"action": "stop"})
     asyncio.run(run())
+
+
+def test_accepted_test_events_reach_the_timing_feed(monkeypatch):
+    """The page names cues and draws beats from this feed, tests included."""
+    async def run():
+        r = Rig(monkeypatch)
+        monkeypatch.setattr("timing_feed.time", SimpleNamespace(monotonic=r.clock))
+        r.start()
+        rows = {}
+        for _ in range(240):
+            await r.step()
+            feed = r.tracker.timing.snapshot(r.now)
+            rows.update({row[0]: row for row in feed["events"]})
+            if not r.tracker.test_active:
+                break
+            assert feed["source"] == "test"
+        events = [rows[seq] for seq in sorted(rows)]
+        beats = [row for row in events if row[2] != "cue"]
+        assert [row[2] for row in beats] == ["measure", "strong", "strong", "strong"] * 6
+        assert [row[1] for row in beats] == [round(at * 1000) for at, _, _ in r.beats]
+        assert [row[3] for row in events if row[2] == "cue"] == [
+            CueByte.WARM_AUTOMATIC, CueByte.COOL_AUTOMATIC, CueByte.SWEEP]
+        # Each cue comes just before the beat it starts on.
+        assert [events[i + 1][1:3] for i, row in enumerate(events) if row[2] == "cue"] == [
+            [beats[n][1], "measure"] for n in (0, 8, 16)]
+        assert feed["game_beat_seq"] == 0
+
+        # The older test patterns report their cue changes too.
+        r.now += 5
+        for pattern in ("verse", "chorus"):
+            assert r.server._handle_test_action({"action": "pattern", "pattern": pattern})[0] == 200
+        feed = r.tracker.timing.snapshot(r.now)
+        assert [row[3] for row in feed["events"] if row[2] == "cue"] == [CueByte.VERSE, CueByte.CHORUS]
+        r.server._handle_test_action({"action": "stop"})
+        await r.sleep(0)
+    asyncio.run(run())

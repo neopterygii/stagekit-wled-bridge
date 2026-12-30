@@ -169,7 +169,7 @@ def test_sample_repeat_black_unavailable_and_shorten(tmp_path):
     black = packet(10, color=0)
     copy = packet(120, sample=10, color=0)
     missing = packet(150)
-    missing["preview"] = dict(cells=60, source="idle", strip=[], sample_ms=None)
+    missing["preview"] = dict(cells=60, source="idle", strip=[], layers=[])
     steps = [push(black), push(copy), push(missing), push(packet(300, color=0)),
              push(packet(550, color=0, sample=300)), OPEN, scrub(110, "early"),
              scrub(140, "missing"), scrub(289, "before"), scrub(290, "black"), scrub(540, "expired")]
@@ -260,3 +260,17 @@ def test_timing_deep_link_waits_for_stream_and_expires_old_rows(tmp_path):
     assert latest["position"]["text"] == "8.00 s"
     assert "Strong" not in latest["event-list"]["text"]
     assert latest["lastBeat"]["text"].startswith("Strong")
+
+
+@pytest.mark.parametrize("source", ["idle", "off"])
+def test_inspector_survives_the_strip_going_idle_after_a_song(tmp_path, source):
+    """The bridge omits sample_ms once it stops sending. That is not an old bridge."""
+    rest = packet(1200, [], source="none", segment=2, seq=1, state="menu")
+    rest["preview"] = dict(cells=60, source=source, strip=[], layers=[])
+    s = scenario(tmp_path, [
+        push(packet(1000)), {"advance": 100}, push(packet(1100, [[1, 1050, "strong", None]])),
+        {"advance": 100}, push(rest, "rest"), click("inspect"), dict(OPEN, save="open"),
+    ])
+    assert not s["rest"]["elements"]["inspect"]["hidden"]
+    assert s["open"]["focus"] == "timing-heading"
+    assert "Strong" in s["open"]["elements"]["event-list"]["text"]

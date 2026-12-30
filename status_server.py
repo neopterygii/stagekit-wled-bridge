@@ -602,7 +602,7 @@ class StatusServer:
             self._beat_task = None
 
     def _send_test_beat(self, value):
-        self.engine.on_beat(value)
+        self.tracker.timing.beat(self.engine, value, "test")
         self.tracker.on_beat(value)
 
     def _check_output_ready(self):
@@ -614,6 +614,7 @@ class StatusServer:
         if (beat - 1) % beat_check.BEATS_PER_CUE == 0:
             self.engine.on_cue(cue)
             self.tracker.on_cue(cue)
+            self.tracker.timing.cue(cue, "test")
         self._send_test_beat(value)
         self.wled_power.on_test_activity()
         self.tracker.beat_check = {"phase": "running", "cue": name, "beat": beat}
@@ -792,6 +793,7 @@ class StatusServer:
             self._owns_strobe = False
             self.tracker.on_cue(cue_byte)
             self.tracker.test_active = True
+            self.tracker.timing.cue(cue_byte, "test")
             self.tracker.test_pattern = pattern
             self.tracker.test_ended = ""
             self._test_deadline = self._clock() + TEST_PATTERN_MAX_S

@@ -42,8 +42,9 @@ class TimingFeed:
         self._seq += 1
         self._events.append((self._seq, stamp, kind, cue))
 
-    def cue(self, value: int):
-        self._append(self._received, "cue", value)
+    def cue(self, value: int, source: str = "game"):
+        if source == self._source:
+            self._append(self._received if source == "game" else time.monotonic(), "cue", value)
 
     def beat(self, engine, value: int, source: str):
         """Bracket dispatch only. Pause release can move the clock again."""

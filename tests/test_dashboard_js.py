@@ -544,7 +544,9 @@ def test_flash_guard_and_quiet_second(tmp_path, color):
 @needs_node
 def test_navigation_shared_visibility_and_static_samples(tmp_path):
     data = playing()
-    dark = dict(data, preview=dict(cells=1, source="live", strip=[0]*3))
+    stamp = data["stagekit"]["now_ms"]
+    data["preview"] = dict(data["preview"], sample_ms=stamp)
+    dark = dict(data, preview=dict(cells=1, source="live", strip=[0]*3, sample_ms=stamp))
     s = scenario(tmp_path, [
         push(data, "static"), push(dark, "frozen"),
         {"id": "refreshStage", "event": "click", "save": "new"},

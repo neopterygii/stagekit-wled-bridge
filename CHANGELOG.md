@@ -28,6 +28,14 @@ unless you move the new Output Delay slider. It covers the changes merged on
   off. Neither affects the lights.
 - **`GET /api/game-state`.** A small read-only answer for scripts and home
   automation: playing, paused, menu, signal lost and so on. See the README.
+- **See the beat.** *Stage* shows the last beats the bridge acted on.
+  *Inspect timing* freezes the last eight seconds, so you can step through
+  beats, cue changes and what the strip was sent.
+- **Beat check.** *Check → Start beat check* plays three moving cues for 12
+  seconds at 120 BPM, with YARG not sending. It stops by itself, and at once if
+  YARG starts.
+- **A better "beats stopped" warning.** It now counts beats the lights acted on,
+  so pausing or running a test no longer sets it off.
 - **Output Delay.** A control under *Check → Alignment*, 0 to 500 ms, default 0.
   It holds every frame that long before sending it, to line the strip up with
   the game's picture and sound. It can only make the light later. At 0 nothing

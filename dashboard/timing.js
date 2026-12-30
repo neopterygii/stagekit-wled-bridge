@@ -107,7 +107,8 @@ const timing = (() => {
 
   function ingest(m) {
     const d = m.data, kit = d.stagekit, p = d.preview;
-    if (!valid(kit) || (p && p.sample_ms === undefined)) {
+    // Only live samples carry a stamp. An idle or dark strip has none by design.
+    if (!valid(kit) || (p?.source === 'live' && p.sample_ms === undefined)) {
       const gap = supported;
       invalidate('Timing unavailable');
       return {gap, beats:[]};
