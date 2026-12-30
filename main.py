@@ -936,6 +936,7 @@ class RenderThread(threading.Thread):
         self._last_sent = bytearray(LED_COUNT * 3)
         self._fade_until = 0.0
         self._fade_duration = 0.0
+        self._blanked_blackout = False  # last frame was a chart blackout under a strobe blank
         self._last_cue_change_at = 0.0
 
         # Output delay ("alignment trim"). Frames wait here between rendering
@@ -1235,6 +1236,10 @@ class RenderThread(threading.Thread):
         # we don't fade *through* the strobe blackout.
         cue_change_at = effects.get("cue_change_at") or 0.0
         if cue_change_at > self._last_cue_change_at:
+            # A hidden fade can finish between ticks. Use the incoming cue's
+            # timestamp so an earlier interruption still gets the visible source.
+            if self._blanked_blackout and cue_change_at >= self._fade_until:
+                self._last_sent[:] = self._black
             duration = self._settings.fade_seconds_for_cue(effects.get("cue"))
             self._fade_from[:] = self._last_sent
             self._fade_duration = duration
@@ -1257,12 +1262,15 @@ class RenderThread(threading.Thread):
                 fb[i] = int(ff[i] * inv_t + pd[i] * t)
             pixel_data = fb
 
-        # Save for next frame's potential cross-fade source. Skip the
-        # strobe blank — a cue change mid-strobe should fade from the
-        # last visible frame, not from black.
+        # A strobe blank normally preserves the last visible source. Once a
+        # chart blackout has reached black, even a hidden cut must stick.
+        self._blanked_blackout = pixel_data is self._black and effects.get("cue") in (
+            CueByte.BLACKOUT_FAST, CueByte.BLACKOUT_SLOW)
         if pixel_data is not self._black:
             n = len(pixel_data)
             self._last_sent[:n] = pixel_data
+        elif self._blanked_blackout and now >= self._fade_until:
+            self._last_sent[:] = self._black
 
         # Calibration mode: the stage look above is still rendered, so the
         # engine and the cross-fade carry on underneath, but what goes out is

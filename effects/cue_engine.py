@@ -1337,6 +1337,8 @@ class CueEngine:
 
     def on_bonus(self):
         """Called when YARG flags a bonus_effect — celebration burst."""
+        if self._current_cue in (CueByte.BLACKOUT_FAST, CueByte.BLACKOUT_SLOW):
+            return  # The receiver consumes the edge even while the stage is dark.
         # Mapper renders a white-tinted flash that decays over the duration.
         self._bonus_until = self._clock() + BONUS_BURST_DURATION
 
@@ -1383,6 +1385,8 @@ class CueEngine:
         if cue_byte == self._current_cue:
             return
         self._current_cue = cue_byte
+        if cue_byte in (CueByte.BLACKOUT_FAST, CueByte.BLACKOUT_SLOW):
+            self._bonus_until = 0.0
         self._cue_change_at = self._clock()
         self._kill_primitives()
         self._launch_cue(cue_byte)
