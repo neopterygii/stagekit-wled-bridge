@@ -105,7 +105,9 @@ const visuals = (() => {
           // shown is the drop to the neutral outline, never the rejected input.
           const proposed = {...cell.shown, general:[...cell.shown.general], saturated:[...cell.shown.saturated]};
           const triggered = observe(proposed,next,now);
-          if (candidate || triggered) hot.push(cell);
+          // A cell absent from this paint covers no screen area and may have no
+          // box, for example after a view change. Its history is still kept.
+          if ((candidate || triggered) && pending.has(cell)) hot.push(cell);
           cell.proposed = proposed;
         }
       }
