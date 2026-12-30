@@ -53,6 +53,9 @@ Three bugs found by the design work, reproduced on synthetic input and fixed:
 - Practice mode raises a false `parser_garbage` alert ("scene id 5").
 - On a phone, the layer previews make the page 814 px wide during a song.
 
+**Design of pushes 3 and 4** (`feature`): IN PROGRESS (Codex Astra, 2026-12-30;
+branch `design/pushes-3-4`).
+
 In order:
 
 1. **W4's optional MQTT half** (`feature`). The read-only state shipped with
