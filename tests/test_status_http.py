@@ -366,3 +366,32 @@ def test_every_post_the_dashboard_makes_has_a_route():
                             status_server.STATUS_HTML))
     server = StatusServer(StatusTracker(), "127.0.0.1", 0)
     assert posted and posted <= set(server._post_routes)
+
+
+def test_beat_check_http_conflicts_and_stop():
+    async def go(server, port):
+        async def post(action, **fields):
+            code, _, reply = await _request(port, "POST", "/api/test", dict(action=action, **fields))
+            assert json.loads(reply)["status"] == ("ok" if code == 200 else "error")
+            return code
+
+        server.tracker.on_packet()
+        assert await post("beat_check") == 409
+        server.tracker._last_packet_time = 0
+        assert await post("pattern", pattern="verse") == 200
+        assert await post("beat_check") == 409
+        assert await post("stop") == 200
+        assert await post("strobe", level="fast") == 200
+        assert await post("beat_check") == 409
+        assert await post("stop") == 200
+        assert await post("beat_check") == 200
+        for action in ("beat_check", "pattern", "bpm", "strobe"):
+            assert await post(action, pattern="verse", bpm=90) == 409
+        status, _, _ = await _request(port, "POST", "/api/settings", {"effects": {"calibration": True}})
+        assert status == 409
+        assert await post("stop") == 200
+        assert not server.tracker.test_active and server._beat_task is None
+
+    settings = SimpleNamespace(effect_enabled=lambda key: False, output_delay_ms=0,
+                               fade_seconds_for_cue=lambda cue: 0.12, fps=40)
+    _serve(go, engine=CueEngine(), settings=settings)

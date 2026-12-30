@@ -11,6 +11,12 @@
   <p id="active-test"></p>
   <button id="stop-here" onclick="desk.actions.stopTest()" class="exit" hidden>Stop test</button>
   <p id="test-note" tabindex="-1" role="status"></p>
+  <div id="beat-check" hidden>
+    <h3>Beat check</h3>
+    <p>This can wake the lights. Warm Automatic, Cool Automatic and Sweep run for eight beats each at 120 BPM. The check stops after 12 seconds of motion.</p>
+    <button id="start-beat-check" class="primary" disabled>Start beat check</button>
+    <p id="beat-check-reason"></p>
+  </div>
   <label for="pattern">Next pattern</label>
   <select id="pattern"></select>
   <div class="row"><label for="test-bpm">Test tempo</label><b id="tempo-value"></b></div>

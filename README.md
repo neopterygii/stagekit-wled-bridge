@@ -336,6 +336,15 @@ changes, including during menus and pauses.
 3. Use **Stop test** from any view. Returning YARG packets take over automatically.
    Check the reported state after reconnecting if a request lost its reply.
 
+**Start beat check** can wake the lights. It waits up to five seconds for
+output and lets the previous fade and output delay clear. Then it runs eight
+beats each of Warm Automatic, Cool Automatic and Sweep at 120 BPM. It ends
+after 12 seconds of motion. Stop is available throughout, and YARG takes
+over on its first packet. End other tests, strobe and calibration before
+starting. The check uses the saved alignment and leaves settings intact.
+“Output unavailable” means the bridge could not start or sustain the check.
+Delayed frames can still appear after Stop.
+
 ## YARG Setup
 
 In YARG, enable the UDP data stream:

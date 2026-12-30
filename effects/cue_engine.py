@@ -681,6 +681,17 @@ class CueEngine:
         # static cues keep the cell model. Rebuilt (atomic rebind) each tick.
         self.motion_sources: list[tuple[int, float, float]] = []
 
+    def reset_for_beat_check(self):
+        """Replace song and test transients together, retaining live render settings."""
+        fresh = CueEngine(clock=self._clock)
+        fresh._blur_base = self._blur_base
+        fresh._venue_intensity = self._venue_intensity
+        fresh._venue_patterns_enabled = self._venue_patterns_enabled
+        fresh._section_intensity = self._section_intensity
+        fresh._cue_change_at = self._clock()
+        # Publish fully initialized state without clearing fields under tick().
+        vars(self).update(vars(fresh))
+
     def strobe_hz(self) -> float:
         """Effective strobe rate in Hz (tempo-locked per YALCY StrobeDmxFromBpm).
 
