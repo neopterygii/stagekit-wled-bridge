@@ -18,7 +18,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import status_server  # noqa: E402
+from protocol.yarg_packet import CueByte, StrobeSpeed  # noqa: E402
+from effects.cue_engine import CueEngine  # noqa: E402
+from replay.player import PowerStub  # noqa: E402
+from main import YARGProtocol  # noqa: E402
 from status_server import StatusServer, StatusTracker, _same_origin  # noqa: E402
+from test_sender import build_packet  # noqa: E402
 
 
 class _Settings:
@@ -199,6 +204,40 @@ def test_an_error_from_a_handler_keeps_its_status_and_message():
     status, _head, body = _serve(go)
     assert status == 409
     assert json.loads(body) == {"status": "error", "message": "busy"}
+
+
+@pytest.mark.parametrize("start_test", [False, True])
+def test_delayed_and_duplicate_http_stop_leave_sender_in_control(start_test):
+    packet = build_packet(cue=CueByte.CHORUS, strobe=StrobeSpeed.SLOW)
+
+    async def go(server, port):
+        protocol = YARGProtocol(server.engine, server.tracker, PowerStub())
+        if start_test:
+            protocol.bind_test_controls(server)
+
+        async def post(**body):
+            status, _, response = await _request(port, "POST", "/api/test", body)
+            return status, json.loads(response)
+
+        protocol.datagram_received(packet, ())
+        pattern = next(iter(status_server.TEST_PATTERNS))
+        if start_test:
+            server.tracker._last_packet_time = 0
+            assert (await post(action="pattern", pattern=pattern))[0] == 200
+            assert server.tracker.test_active
+            protocol.datagram_received(packet, ())
+            assert server.tracker.test_ended == "yarg"
+        assert (await post(action="pattern", pattern=pattern))[0] == 409
+        for _ in range(2):
+            assert await post(action="stop") == (200, {"status": "ok", "message": "Stopped"})
+            assert server.tracker.current_cue == CueByte.CHORUS
+            assert server.engine.strobe_byte == StrobeSpeed.SLOW
+            assert server.tracker.test_ended == ("yarg" if start_test else "")
+            protocol.datagram_received(packet, ())
+            assert server.tracker.current_cue == CueByte.CHORUS
+            assert server.engine.strobe_byte == StrobeSpeed.SLOW
+
+    _serve(go, engine=CueEngine())
 
 
 def test_post_to_an_unknown_path_is_404():

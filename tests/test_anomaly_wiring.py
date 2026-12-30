@@ -18,7 +18,7 @@ import main
 from main import LEVEL_RING, RenderThread, _read_pids, wire_anomalies
 from replay.capture import read_capture
 from status_server import StatusServer, StatusTracker
-from tests.test_anomalies import snap
+from tests.test_anomalies import practice_state, snap
 
 
 class FakeRender:
@@ -88,6 +88,27 @@ def _wired(tmp_path, monkeypatch, clock=None):
     log = wire_anomalies(tracker, protocol, wled_api, str(tmp_path / "captures"),
                          str(tmp_path / "anomalies"), loop, clock=clock or Clock())
     return tracker, render, log, loop
+
+
+def test_practice_hook_still_reports_an_independent_bad_cue(tmp_path, monkeypatch):
+    clock = Clock()
+    tracker, render, log, loop = _wired(tmp_path, monkeypatch, clock)
+    try:
+        tracker.on_scene(5)
+        for cue in ("CHORUS", "UNKNOWN(77)"):
+            for _ in range(20):
+                clock.t += 0.1
+                tracker.on_packet()
+                render.send(100)
+                tracker.on_snapshot(tracker.snapshot() | {"game_state": practice_state(), "cue": cue})
+            alerts = [e for e in log.since(0) if e["kind"] == "parser_garbage"]
+            if cue == "CHORUS":
+                assert not alerts
+            else:
+                assert len(alerts) == 1 and "UNKNOWN(77)" in alerts[0]["msg"]
+        loop.run_until_complete(asyncio.sleep(0.2))  # let the executor write
+    finally:
+        loop.close()
 
 
 def test_hook_detects_from_frames_and_writes_replayable_evidence(tmp_path, monkeypatch):
