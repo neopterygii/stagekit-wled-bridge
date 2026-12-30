@@ -53,8 +53,12 @@ Three bugs found by the design work, reproduced on synthetic input and fixed:
 - Practice mode raises a false `parser_garbage` alert ("scene id 5").
 - On a phone, the layer previews make the page 814 px wide during a song.
 
-**Design of pushes 3 and 4** (`feature`): IN PROGRESS (Codex Astra, 2026-12-30;
-branch `design/pushes-3-4`).
+**Pushes 3 and 4** ([plan](docs/design/pushes-3-and-4.md), Codex Astra and Claude,
+2026-12-30). Push 3, Clean cuts (`bugfix`): IN PROGRESS (Codex and Claude,
+2026-12-30; branch `push3/integration`). Push 4, Follow the band (`feature`):
+OPEN, after push 3 and a trial on the rig. Push 3 fixes two faults reproduced on
+synthetic input: a vocal, bonus or paused sweep shines through a blackout, and
+stopping a test can leave the strip dark when the game returns on the same cue.
 
 In order:
 
