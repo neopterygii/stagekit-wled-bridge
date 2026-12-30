@@ -3,8 +3,21 @@
 //
 //   node dashboard_stub.js <script.js> <page.html> <input.json>
 //
-// input.json: {"snapshots": [{"name": ..., "data": {...}}], "routes": {path: body}}
-// Prints {"<name>": {"<element id>": {"text", "cls", "html", "lit", "kids"}}} on stdout.
+// Smoke mode: {snapshots: [{name, data}], routes: {url: body}} dumps the DOM
+// by snapshot name, exercises the controls and records after_error.
+// Scripted mode: pass steps instead of snapshots. No automatic time or events.
+//   steps: [{source: 0, event: "open"}, {source: 0, event: "message", data: snapshot},
+//           {hidden: true}, {hidden: false}, {source: 1, event: "error", closed: true},
+//           {id: "brightness-slider", event: "input", value: "42"},
+//           {advance: 80, save: "sent"}]
+// advance is relative ms (frames every 16 ms). Sources are zero-based, default
+// to the latest, and ignore events after close unless late:true explicitly
+// invokes an old callback. Use raw for non-JSON data, closed:true for fatal
+// errors, and {event:"close", source:0} to close without firing an error.
+// responses: {url: [{status: 409, body: {...}}, {reject: "offline"}, {raw: "{"}]}
+// queues outcomes in request order. Add delay in ms for late replies. Unscripted
+// URLs use routes or {ok:true}. Each save records elements, now, focus, hidden,
+// sources and requests (including method and body) under that name on stdout.
 // Exits non-zero if the script throws at load, on a snapshot, on an animation
 // frame, in a control's event handler, or in a promise.
 //
@@ -23,6 +36,22 @@ const input = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
 const byId = new Map();
 const listening = [];
 
+class Target {
+  addEventListener(type, fn) { listening.push({ el: this, type, fn }); }
+  removeEventListener(type, fn) {
+    const index = listening.findIndex(h => h.el === this && h.type === type && h.fn === fn);
+    if (index >= 0) listening.splice(index, 1);
+  }
+  dispatchEvent(event) {
+    const { type } = event;
+    Object.assign(event, { target: this, currentTarget: this, preventDefault() {} });
+    for (const h of listening.slice()) {
+      if (h.el === this && h.type === type) h.fn.call(this, event);
+    }
+    this['on' + type]?.(event);
+  }
+}
+
 class ClassList {
   constructor() { this.names = new Set(); }
   add(...n) { n.forEach(x => this.names.add(x)); }
@@ -35,8 +64,9 @@ class ClassList {
   }
 }
 
-class El {
+class El extends Target {
   constructor(tag) {
+    super();
     this.tagName = String(tag).toUpperCase();
     this.style = { setProperty() {} };
     this.dataset = {};
@@ -83,14 +113,28 @@ class El {
   }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
-  addEventListener(type, fn) { listening.push({ el: this, type, fn }); }
+  focus() {
+    if (document.activeElement === this) return;
+    document.activeElement.blur();
+    document.activeElement = this;
+    this.dispatchEvent({ type: 'focus' });
+  }
+  blur() {
+    if (document.activeElement !== this) return;
+    document.activeElement = root;
+    this.dispatchEvent({ type: 'blur' });
+  }
   // No selector engine: one stand-in per selector, so the code after a lookup
   // runs. A selector that should match nothing is not modelled.
   querySelector(sel) {
+    if (/^#[\w-]+$/.test(sel)) return byId.get(sel.slice(1)) || null;
     if (!this.found.has(sel)) this.found.set(sel, new El('div'));
     return this.found.get(sel);
   }
-  querySelectorAll(sel) { return [this.querySelector(sel)]; }
+  querySelectorAll(sel) {
+    const el = this.querySelector(sel);
+    return el ? [el] : [];
+  }
   // The 2D context: only the two calls the page makes.
   getContext() {
     const canvas = this;
@@ -107,86 +151,208 @@ class El {
   getBoundingClientRect() { return { left: 0, top: 0, width: 300, height: 20 }; }
 }
 
-for (const m of html.replace(/<script>[\s\S]*?<\/script>/g, '')
-  .matchAll(/<(\w+)[^>]*?\bid="([^"]+)"/g)) new El(m[1]).id = m[2];
-
 const root = new El('html');
-const frames = [];
-const sources = [];
-let clock = 1000;
+const document = Object.assign(new Target(), {
+  body: root,
+  documentElement: root,
+  hidden: false,
+  visibilityState: 'visible',
+  activeElement: root,
+  getElementById: id => byId.get(id) || null,
+  createElement: tag => new El(tag),
+  createElementNS: (ns, tag) => new El(tag),
+  querySelector: sel => root.querySelector(sel),
+  querySelectorAll: sel => root.querySelectorAll(sel),
+});
 
-const sandbox = {
-  console,
-  Math, JSON, Date, Promise,
+// Bind inline controls to their actual targets for both smoke and scripted clicks.
+const inline = [];
+for (const m of html.replace(/<script>[\s\S]*?<\/script>/g, '').matchAll(/<(\w+)\b[^>]*>/g)) {
+  const id = m[0].match(/\sid="([^"]+)"/);
+  const el = new El(m[1]);
+  if (id) el.id = id[1];
+  for (const [, type, code] of m[0].matchAll(/\son(\w+)="([^"]+)"/g)) {
+    inline.push({ el, type, code });
+  }
+}
+
+// One timeline for timer deadlines, frame boundaries and delayed responses.
+// Map iteration preserves registration order for ties.
+let clock = 0;
+let nextId = 1;
+const tasks = new Map();
+function schedule(fn, delay) {
+  const id = nextId++;
+  tasks.set(id, { fn, due: clock + Math.max(0, Number(delay) || 0) });
+  return id;
+}
+
+class ClockDate extends Date {
+  constructor(...args) { super(...(args.length ? args : [ClockDate.now()])); }
+  static now() { return 1700000000000 + clock; }
+}
+
+// Yield a turn so even nested promise reactions finish before the next task.
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+async function advance(ms) {
+  if (!Number.isFinite(ms) || ms < 0) throw new Error('invalid advance: ' + ms);
+  const end = clock + ms;
+  for (let count = 0; ; count++) {
+    let next;
+    for (const [id, task] of tasks) {
+      if (task.due <= end && (!next || task.due < next.due)) next = { id, ...task };
+    }
+    if (!next) break;
+    if (count >= 10000) throw new Error('too many tasks in one advance');
+    tasks.delete(next.id);
+    clock = next.due;
+    next.fn();
+    await settle();
+  }
+  clock = end;
+}
+
+const requests = [];
+function fetch(url, options = {}) {
+  requests.push({ url, method: options.method || 'GET', body: options.body, at: clock });
+  const queue = input.responses?.[url];
+  if (queue && !queue.length) throw new Error('no scripted response left for ' + url);
+  const reply = queue ? queue.shift() : { body: input.routes?.[url] ?? { ok: true } };
+  return new Promise((resolve, reject) => {
+    function finish() {
+      if ('reject' in reply) return reject(new TypeError(reply.reject));
+      const status = reply.status ?? 200;
+      const text = reply.raw ?? JSON.stringify(reply.body ?? null);
+      resolve({
+        ok: status >= 200 && status < 300, status,
+        json: async () => JSON.parse(text),
+        text: async () => text,
+      });
+    }
+    if (reply.delay) schedule(finish, reply.delay);
+    else finish();
+  });
+}
+
+const sources = [];
+class EventSource extends Target {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSED = 2;
+  constructor(url) {
+    super();
+    this.url = url;
+    this.readyState = EventSource.CONNECTING;
+    sources.push(this);
+  }
+  close() { this.readyState = EventSource.CLOSED; }
+  deliver({ event, data, raw, closed, late }) {
+    if (this.readyState === EventSource.CLOSED && !late) return;
+    if (event === 'close') return this.close();
+    if (!['open', 'error', 'message'].includes(event)) throw new Error('unknown stream event: ' + event);
+    if (!late && event === 'open') this.readyState = EventSource.OPEN;
+    if (!late && event === 'error') this.readyState = closed ? EventSource.CLOSED : EventSource.CONNECTING;
+    this.dispatchEvent({ type: event, data: raw ?? JSON.stringify(data) });
+  }
+}
+
+const sandbox = Object.assign(new Target(), {
+  console, Math, JSON, Date: ClockDate, Promise, document, fetch, EventSource,
   performance: { now: () => clock },
-  document: {
-    body: root,
-    documentElement: root,
-    getElementById: id => byId.get(id) || null,
-    createElement: tag => new El(tag),
-    createElementNS: (ns, tag) => new El(tag),
-    querySelector: sel => root.querySelector(sel),
-    querySelectorAll: sel => root.querySelectorAll(sel),
-    addEventListener: (type, fn) => listening.push({ el: root, type, fn }),
-  },
-  requestAnimationFrame: fn => frames.push(fn),
-  setTimeout: fn => { frames.push(() => fn()); return frames.length; },
-  clearTimeout: () => {},
-  fetch: url => Promise.resolve({
-    ok: true,
-    status: 200,
-    json: () => Promise.resolve(input.routes[url] || { ok: true }),
-    text: () => Promise.resolve(''),
-  }),
-  EventSource: class { constructor(url) { this.url = url; sources.push(this); } },
-};
+  requestAnimationFrame: fn => schedule(() => fn(clock), 16 - clock % 16),
+  cancelAnimationFrame: id => tasks.delete(id),
+  setTimeout: (fn, delay, ...args) => schedule(() => fn(...args), delay),
+  clearTimeout: id => tasks.delete(id),
+});
 sandbox.window = sandbox;
 const ctx = vm.createContext(sandbox);
-
-async function settle() {
-  // Run what the page queued (animation frames, debounce timers), then let
-  // fetch promise chains finish. A rejection there fails the process.
-  for (let round = 0; round < 3; round++) {
-    for (const fn of frames.splice(0)) { clock += 16; fn(clock); }
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-  }
+for (const { el, type, code } of inline) {
+  el['on' + type] = vm.runInContext('(function(event){' + code + '})', ctx,
+                                   { filename: 'inline-on' + type });
 }
 
 function dump() {
   const out = {};
   for (const [id, el] of byId) {
     out[id] = { text: String(el.textContent), cls: el.className, html: el.innerHTML, lit: el.lit,
-                kids: el.children.length };
+                kids: el.children.length, value: el.value, checked: el.checked, disabled: el.disabled };
   }
   return out;
 }
 
-(async () => {
-  vm.runInContext(script, ctx, { filename: 'dashboard.js' });
+function dispatch(step) {
+  const el = byId.get(step.id);
+  if (!el) throw new Error('missing element: ' + step.id);
+  if ('value' in step) el.value = String(step.value);
+  if ('checked' in step) el.checked = step.checked;
+  if (step.event === 'focus') el.focus();
+  else if (step.event === 'blur') el.blur();
+  else el.dispatchEvent({ type: step.event });
+}
+
+async function scenario() {
+  const result = {};
+  for (const step of input.steps) {
+    if ('advance' in step) await advance(step.advance);
+    if ('hidden' in step && step.hidden !== document.hidden) {
+      document.hidden = step.hidden;
+      document.visibilityState = step.hidden ? 'hidden' : 'visible';
+      document.dispatchEvent({ type: 'visibilitychange' });
+    }
+    if ('id' in step) dispatch(step);
+    else if (step.event) {
+      const source = sources[step.source ?? sources.length - 1];
+      if (!source) throw new Error('missing EventSource: ' + step.source);
+      source.deliver(step);
+    }
+    await settle();
+    if (step.save) {
+      result[step.save] = {
+        now: clock, elements: dump(), focus: document.activeElement.id, hidden: document.hidden,
+        requests: requests.slice(), sources: sources.map(({ url, readyState }) => ({ url, readyState })),
+      };
+    }
+  }
+  return result;
+}
+
+async function smoke() {
   if (sources.length !== 1 || typeof sources[0].onmessage !== 'function') {
     throw new Error('the page did not open one EventSource with an onmessage handler');
   }
   const result = {};
+  sources[0].deliver({ event: 'open' });
   for (const snap of input.snapshots) {
-    clock += 100;
-    sources[0].onmessage({ data: JSON.stringify(snap.data) });
+    await advance(100);
+    sources[0].deliver({ event: 'message', data: snap.data });
     await settle();
+    await advance(48);
     result[snap.name] = dump();
   }
-  // Fire every handler the page registered, once, as an operator might.
+  // Exercise every registered handler once, including dynamically built controls.
   for (const { el, type, fn } of listening.slice()) {
+    if (!(el instanceof El)) continue;
     fn.call(el, { type, target: el, currentTarget: el, preventDefault() {} });
     await settle();
+    await advance(128);
   }
-  // And the handlers written inline in the markup (onclick="togglePower()").
-  const inline = [...html.matchAll(/\son(\w+)="([^"]+)"/g)];
   if (!inline.length) throw new Error('no inline handlers found; has the markup changed?');
-  for (const m of inline) {
-    vm.runInContext(m[2], ctx, { filename: 'inline-on' + m[1] });
+  for (const { el, type } of inline) {
+    el.dispatchEvent({ type });
     await settle();
+    await advance(128);
   }
-  sources[0].onerror();
+  sources[0].deliver({ event: 'error' });
+  await settle();
   result.after_error = dump();
+  return result;
+}
+
+(async () => {
+  vm.runInContext(script, ctx, { filename: 'dashboard.js' });
+  await settle();
+  const result = input.steps ? await scenario() : await smoke();
   process.stdout.write(JSON.stringify(result));
 })().catch(err => {
   console.error(err && err.stack ? err.stack : err);

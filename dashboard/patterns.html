@@ -1,0 +1,47 @@
+<h3 style="margin:1rem 0 0.5rem">Test Patterns</h3>
+<div class="test-panel">
+  <div class="section-label">Cues</div>
+  <div class="btn-grid" id="cue-btns">
+    <button class="test-btn" data-pattern="default">Default</button>
+    <button class="test-btn" data-pattern="verse">Verse</button>
+    <button class="test-btn" data-pattern="chorus">Chorus</button>
+    <button class="test-btn" data-pattern="intro">Intro</button>
+    <button class="test-btn" data-pattern="warm_automatic">Warm Auto</button>
+    <button class="test-btn" data-pattern="warm_manual">Warm Manual</button>
+    <button class="test-btn" data-pattern="cool_automatic">Cool Auto</button>
+    <button class="test-btn" data-pattern="cool_manual">Cool Manual</button>
+    <button class="test-btn" data-pattern="big_rock_ending">Big Rock Ending</button>
+    <button class="test-btn" data-pattern="frenzy">Frenzy</button>
+    <button class="test-btn" data-pattern="searchlights">Searchlights</button>
+    <button class="test-btn" data-pattern="sweep">Sweep</button>
+    <button class="test-btn" data-pattern="harmony">Harmony</button>
+    <button class="test-btn" data-pattern="dischord">Dischord</button>
+    <button class="test-btn" data-pattern="stomp">Stomp</button>
+    <button class="test-btn" data-pattern="flare_slow">Flare Slow</button>
+    <button class="test-btn" data-pattern="flare_fast">Flare Fast</button>
+    <button class="test-btn" data-pattern="silhouettes">Silhouettes</button>
+    <button class="test-btn" data-pattern="silhouettes_spotlight">Silhouettes Spot</button>
+    <button class="test-btn" data-pattern="menu">Menu</button>
+    <button class="test-btn" data-pattern="score">Score</button>
+  </div>
+
+  <div class="section-label" style="margin-top:0.75rem">Strobe</div>
+  <div class="btn-grid" id="strobe-btns">
+    <button class="test-btn strobe-btn" data-strobe="slow">Slow</button>
+    <button class="test-btn strobe-btn" data-strobe="medium">Medium</button>
+    <button class="test-btn strobe-btn" data-strobe="fast">Fast</button>
+    <button class="test-btn strobe-btn" data-strobe="fastest">Fastest</button>
+    <button class="test-btn strobe-btn" data-strobe="off">Strobe Off</button>
+  </div>
+
+  <div class="bpm-control">
+    <label>BPM</label>
+    <input type="range" id="test-bpm" min="60" max="240" value="120" step="1">
+    <span class="bpm-val" id="test-bpm-val">120</span>
+  </div>
+
+  <div class="btn-grid" style="margin-top:0.75rem">
+    <button class="test-btn stop" id="btn-stop" onclick="sendTest('stop')" style="display:none">&#9632; Stop Test</button>
+  </div>
+  <div id="test-note" style="display:none;margin-top:0.5rem;font-size:0.8rem;color:var(--red, #e5484d)"></div>
+</div>

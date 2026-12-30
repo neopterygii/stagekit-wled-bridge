@@ -1,0 +1,95 @@
+<!-- ═══ CONTROLS: what you can change ═══ -->
+<h2 class="band">Controls</h2>
+<div class="control-grid">
+  <div class="card">
+    <div class="group-title">Look</div>
+    <div class="ctl" id="brightness-card">
+      <div class="ctl-head"><span class="label">Brightness</span><span class="ctl-val" id="brightness-pct">100%</span></div>
+      <input type="range" id="brightness-slider" min="0" max="255" value="255" step="1">
+    </div>
+    <div class="ctl" id="palette-card">
+      <div class="ctl-head"><span class="label">Color Palette</span></div>
+      <select id="palette-select" class="ctl-select">
+        <option value="default">Default (RGBY)</option>
+      </select>
+      <div id="palette-preview" style="display:flex;gap:2px;margin-top:0.4rem;height:16px;border-radius:4px;overflow:hidden"></div>
+    </div>
+    <div class="ctl" id="palette-strictness-card"
+         title="How tightly the vocal ribbon, biases, cue gradients and star-power tint follow the selected palette. 0% restores their original fixed colours.">
+      <div class="ctl-head"><span class="label">Palette Strictness</span><span class="ctl-val" id="palette-strictness-pct">100%</span></div>
+      <input type="range" id="palette-strictness-slider" min="0" max="100" value="100" step="1">
+    </div>
+    <div class="ctl" id="blur-card">
+      <div class="ctl-head"><span class="label">Blur Amount</span><span class="ctl-val" id="blur-pct">35%</span></div>
+      <input type="range" id="blur-slider" min="0" max="100" value="35" step="1">
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="group-title">Timing &amp; output</div>
+    <div class="ctl" id="cue-fade-card"
+         title="How long a cue change is blended against the previous frame. This is the largest latency term in the pipeline — 250 ms was the old value and cost ~120 ms per cue change. Cues YARG names 'fast' (blackout/flare/strobe/frenzy) always snap, and the 'slow' ones always take 250 ms, whatever this is set to.">
+      <div class="ctl-head"><span class="label">Cue Fade</span><span class="ctl-val" id="cue-fade-ms">120 ms</span></div>
+      <input type="range" id="cue-fade-slider" min="0" max="250" value="120" step="5">
+    </div>
+    <div class="ctl" id="output-delay-card"
+         title="Holds every frame this long before it is sent, to line the strip up with the game's picture and sound. It can only make the light later. Leave it at 0 unless the strip is visibly early: turn on Calibration Flash under Effects, play a song, and raise this until the flash lands on the beat.">
+      <div class="ctl-head"><span class="label">Output Delay (ms)</span><span class="ctl-val" id="output-delay-ms">0 ms</span></div>
+      <input type="range" id="output-delay-slider" min="0" max="500" value="0" step="5">
+    </div>
+    <div class="ctl" id="fps-card">
+      <div class="ctl-head"><span class="label">Target FPS</span><span class="ctl-val" id="fps-val">40</span></div>
+      <div class="btn-grid" id="fps-btns"></div>
+    </div>
+    <div class="ctl" id="direction-card">
+      <div class="ctl-head"><span class="label">LED Direction</span><span class="ctl-val" id="direction-val">Normal</span></div>
+      <button class="test-btn" id="btn-direction" onclick="toggleDirection()" style="font-size:0.75rem">Reverse</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="group-title">Venue response</div>
+    <div class="ctl" id="venue-intensity-card">
+      <div class="ctl-head"><span class="label">Venue Sparkle</span><span class="ctl-val" id="venue-intensity-pct">100%</span></div>
+      <input type="range" id="venue-intensity-slider" min="0" max="100" value="100" step="1">
+    </div>
+    <div class="ctl" id="section-intensity-card">
+      <div class="ctl-head"><span class="label">Section Bias</span><span class="ctl-val" id="section-intensity-pct">100%</span></div>
+      <input type="range" id="section-intensity-slider" min="0" max="100" value="100" step="1">
+    </div>
+  </div>
+</div>
+
+<h3 style="margin:1rem 0 0.5rem">Effect Layers</h3>
+<div class="test-panel">
+  <div class="section-label">Reactivity Toggles</div>
+  <div class="toggle-grid" id="effect-toggles"></div>
+</div>
+
+<h3 style="margin:1rem 0 0.5rem">Idle Look</h3>
+<div class="test-panel" id="idle-panel">
+  <div class="section-label">What this strip shows when the bridge owns it but is not sending</div>
+  <div class="idle-grid">
+    <label class="idle-field"><span>Mode</span>
+      <select id="idle-mode">
+        <option value="preset">WLED effect</option>
+        <option value="black">Black (stay on)</option>
+        <option value="off">Power off at grace</option>
+      </select></label>
+    <label class="idle-field"><span>Grace</span>
+      <input type="number" id="idle-grace" min="0" max="300" step="1"></label>
+    <label class="idle-field idle-look-only"><span>Effect</span>
+      <select id="idle-effect"></select></label>
+    <label class="idle-field idle-look-only"><span>Palette</span>
+      <select id="idle-palette"></select></label>
+    <label class="idle-field idle-look-only"><span>Colour</span>
+      <input type="color" id="idle-color"></label>
+    <label class="idle-field idle-look-only"><span>Brightness <b id="idle-brightness-val"></b></span>
+      <input type="range" id="idle-brightness" min="0" max="255" step="1"></label>
+    <label class="idle-field idle-look-only"><span>Speed <b id="idle-speed-val"></b></span>
+      <input type="range" id="idle-speed" min="0" max="255" step="1"></label>
+    <label class="idle-field idle-look-only"><span>Intensity <b id="idle-intensity-val"></b></span>
+      <input type="range" id="idle-intensity" min="0" max="255" step="1"></label>
+  </div>
+  <div class="strip-note" id="idle-note"></div>
+</div>
