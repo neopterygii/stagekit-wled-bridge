@@ -111,8 +111,7 @@ function updateSettings(s) {
   }
   // Update color preview from palette colors
   if (s.colors) {
-    updatePalettePreview(s.colors);
-    updateZoneColors(s.colors);
+    if (desk.view === "look") updatePalettePreview(s.colors);
   }
   // Populate FPS buttons once
   if (!fpsPopulated && s.fps_options) {

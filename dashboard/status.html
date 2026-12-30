@@ -1,55 +1,24 @@
-<div class="status-grid">
-  <div class="card now-card" id="now-card">
-    <div class="now-main">
-      <div>
-        <div class="label">YARG Connection</div>
-        <div class="value"><span class="status-dot off" id="dot"></span><span id="conn">Disconnected</span></div>
-        <div class="scene-label" id="scene-label"></div>
-      </div>
-      <div>
-        <div class="label">Current Cue</div>
-        <div class="value"><span id="cue">&mdash;</span> <span class="pill held hidden" id="held-pill">HELD</span><span class="pill auto hidden" id="autogen-pill">AUTO</span><span class="pill paused hidden" id="paused-pill">PAUSED</span><span class="pill auto hidden" id="venue-pill"></span></div>
-        <div class="scene-label hidden" id="cue-held-note">last cue received &mdash; sender gone</div>
-      </div>
-    </div>
-    <div class="stat-row">
-      <div class="stat"><div class="label">BPM</div><div class="stat-val" id="bpm">&mdash;</div></div>
-      <div class="stat" id="beat-card"><div class="label">Beat in bar</div>
-        <div class="stat-val"><span class="beat-dot" id="beat-dot"></span> <span id="beat-num">&mdash;</span></div></div>
-      <div class="stat" id="section-card"><div class="label">Section</div><div class="stat-val" id="section">&mdash;</div></div>
-      <div class="stat"><div class="label">Strobe</div><div class="stat-val" id="strobe">Off</div></div>
-      <div class="stat" id="starpower-card"><div class="label">Star Power</div>
-        <div class="stat-val"><span id="sp-state">&mdash;</span> <span class="pill sp hidden" id="sp-pill">ACTIVE</span></div>
-        <div class="stat-sub"><span id="camera-label"></span></div></div>
-    </div>
-  </div>
-
-  <div class="card chain-card">
-    <div class="label">Output chain &mdash; YARG &rarr; bridge &rarr; strip</div>
-    <div class="chain">
-      <div class="stage">
-        <div class="label">Packets/sec</div>
-        <div class="stat-val" id="pps">0</div>
-        <div class="stat-sub">from YARG</div>
-      </div>
-      <div class="stage" id="render-card">
-        <div class="label">Render</div>
-        <div class="stat-val" id="render-fps">&mdash;</div>
-        <div class="stat-sub"><span id="render-gap"></span> &middot; <span id="render-work"></span>
-          <span id="render-stalls" style="color:var(--red)"></span></div>
-      </div>
-      <div class="stage" id="ddp-card">
-        <div class="label">DDP Frames</div>
-        <div class="stat-val" id="ddp">0</div>
-        <div class="stat-sub"><span id="ddp-send-time"></span> <span id="ddp-errors"></span></div>
-      </div>
-      <div class="stage" id="power-card">
-        <div class="label">WLED</div>
-        <div class="stat-val"><span class="status-dot off" id="power-dot"></span><span id="power-state">Unknown</span></div>
-        <div class="stat-sub" id="power-timer"></div>
-        <div class="stat-sub" id="wifi-info"></div>
-        <button class="test-btn" id="btn-power" onclick="togglePower()" style="margin-top:0.5rem;font-size:0.75rem">Toggle</button>
-      </div>
-    </div>
-  </div>
+<section id="stage">
+<div class="lead">
+<div><div class="label" id="eyebrow"></div>
+<h1 id="stateLine" tabindex="-1"><span class="mark" id="mark" aria-hidden="true"></span><span aria-live="polite" id="conn"></span></h1></div>
+<div class="output"><div class="label">Bridge output</div><b id="send"></b></div>
+<a class="quick" href="#look" id="quick" aria-label="Adjust brightness"><div class="inline"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg><b id="level"></b></div><div class="inline"><small id="lookName"></small><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></div></a>
+<p id="note"></p>
 </div>
+<div class="mainGrid">
+<div class="panel left">
+<div>
+<div class="panelHead"><div><div class="label" id="cueLabel">Lighting cue</div><h2><span id="cue"></span><span id="held" hidden>HELD</span></h2></div>
+<button class="text visuals" id="visuals"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14m8-14v14"/></svg>Hide visuals</button></div>
+<figure class="sample">
+<div class="track" id="strip" role="group" aria-label="Outgoing strip sample"><canvas id="strip-canvas" width="60" height="1" hidden></canvas></div><span class="ruler"></span>
+<figcaption class="row"><span id="strip-note">Outgoing sample</span><span id="delay">Delay 0 ms</span></figcaption>
+<button class="refresh" id="refreshStage" hidden>Refresh sample</button>
+</figure>
+</div>
+<dl class="facts" id="facts"></dl>
+</div>
+<div class="panel kit"><h2>Stage Kit</h2><p id="kitdata"></p></div>
+</div>
+</section>

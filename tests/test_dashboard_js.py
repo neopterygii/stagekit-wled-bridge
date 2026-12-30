@@ -107,6 +107,7 @@ def live_snapshot() -> dict:
     log.det.cond(log.clock(), "wled_slow_http", True, msg="WLED took 900 ms <to> answer")
     log._flush()
     snap = tracker.snapshot(power, settings)
+    snap["render"]["alive"] = True  # test renders synchronously without a thread
     assert snap["output_live"] is True and any(snap["preview"]["strip"])
     assert snap["anomalies"]["open"] and snap["anomalies"]["recent"]
     return snap
@@ -116,6 +117,7 @@ def idle_snapshot() -> dict:
     tracker, settings, power, _, thread = _bridge(DeviceMode.IDLE)
     thread.render_frame(1000.0, 40)
     snap = tracker.snapshot(power, settings)
+    snap["render"]["alive"] = True  # test renders synchronously without a thread
     assert snap["output_live"] is False and snap["preview"]["source"] == DeviceMode.IDLE
     return snap
 
@@ -124,6 +126,7 @@ def off_snapshot() -> dict:
     tracker, settings, power, _, thread = _bridge(DeviceMode.OFF)
     thread.render_frame(1000.0, 40)
     snap = tracker.snapshot(power, settings)
+    snap["render"]["alive"] = True  # test renders synchronously without a thread
     assert snap["wled_power"]["on"] is False
     return snap
 
@@ -131,7 +134,7 @@ def off_snapshot() -> dict:
 def older_bridge_snapshot() -> dict:
     """What a bridge from before the version line and the Health card sends."""
     snap = idle_snapshot()
-    del snap["version"], snap["anomalies"]
+    del snap["version"], snap["anomalies"], snap["game_state"]
     return snap
 
 
@@ -252,12 +255,11 @@ def test_script_loads_and_survives_every_snapshot(page):
 
 def test_live_snapshot_reaches_the_page(page):
     live = page["live"]
-    assert live["cue"]["text"] == "CHORUS"
-    assert live["conn"]["text"] == "Connected"
-    assert live["venue-pill"]["text"] == "SMALL VENUE"
-    assert live["sp-state"]["text"] == "2 players"
-    assert "hidden" in live["strip-note"]["cls"]
-    assert "not-sending" not in live["strip-wrap"]["cls"]
+    assert live["cue"]["text"] == "Chorus"
+    assert live["conn"]["text"] == "State unavailable"
+    assert live["send"]["text"] == "Sending DDP"
+    assert live["strip-note"]["text"] == "Outgoing sample"
+    assert not live["strip-canvas"]["hidden"]
 
 
 def test_build_label_is_written_from_the_snapshot(page):
@@ -265,18 +267,16 @@ def test_build_label_is_written_from_the_snapshot(page):
 
 
 def test_not_sending_note_names_the_reason(page):
-    assert "hidden" not in page["idle"]["strip-note"]["cls"]
-    assert "idle look" in page["idle"]["strip-note"]["html"]
-    assert "powered off" in page["off"]["strip-note"]["html"]
-    assert "not-sending" in page["off"]["strip-wrap"]["cls"]
-    assert "hidden" in page["live_again"]["strip-note"]["cls"]
+    assert page["idle"]["strip-note"]["text"] == "Idle look · no DDP"
+    assert page["off"]["strip-note"]["text"] == "Power off · no DDP"
+    assert page["live_again"]["strip-note"]["text"] == "Outgoing sample"
 
 
 def test_strip_preview_is_painted_only_while_live(page):
     """`lit` is how many pixels of the last canvas paint had any colour."""
     assert page["live"]["strip-canvas"]["lit"] > 0
-    assert page["idle"]["strip-canvas"]["lit"] == 0
-    assert page["off"]["strip-canvas"]["lit"] == 0
+    assert page["idle"]["strip-canvas"]["hidden"]
+    assert page["off"]["strip-canvas"]["hidden"]
     assert page["live_again"]["strip-canvas"]["lit"] > 0
 
 
@@ -313,8 +313,8 @@ def test_no_element_ever_reads_undefined_or_nan(page, older_page):
 
 
 def test_stream_error_shows_reconnecting(page):
-    assert page["after_error"]["conn"]["text"] == "Reconnecting..."
-    assert page["after_error"]["dot"]["cls"] == "status-dot off"
+    assert page["after_error"]["conn"]["text"] == "Reconnecting…"
+    assert page["after_error"]["connection"]["hidden"] is False
 
 
 @needs_node
@@ -349,7 +349,7 @@ def test_scripted_timers_and_controls(tmp_path):
         assert [r["url"] for r in states[name]["requests"]] == ["/api/wled"]
     sent = states["sent"]
     assert sent["now"] == 159
-    assert sent["elements"]["conn"]["text"] == "Connected"
+    assert sent["elements"]["conn"]["text"] == "State unavailable"
     assert len(sent["requests"]) == 2
     assert sent["requests"][1]["method"] == "POST"
     assert json.loads(sent["requests"][1]["body"]) == {"brightness": 42}
@@ -464,3 +464,137 @@ def test_scripted_failures_are_fatal(tmp_path, script, step, error):
     result = _run(tmp_path, script=script, steps=[step])
     assert result.returncode != 0
     assert error in result.stderr
+
+
+def scenario(tmp_path, steps, **kwargs):
+    result = _run(tmp_path, steps=steps, **kwargs)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def push(data, save=None):
+    return {"event": "message", "data": data, "save": save}
+
+
+def playing():
+    snap = live_snapshot()
+    snap["strobe_hz"] = 0
+    snap["game_state"].update(state="playing", scene="Gameplay", in_song=True, paused=False,
+                              datagram_version=5, section="Chorus", bpm=120,
+                              cue={"id": 26, "name": "WARM_AUTOMATIC"})
+    return snap
+
+
+@needs_node
+def test_receipt_deadline_and_stale_source(tmp_path):
+    snap = playing()
+    s = scenario(tmp_path, [
+        {"save": "init"}, push(snap), {"advance": 2999, "save": "fresh"},
+        {"advance": 1, "save": "expired"}, {"advance": 1000},
+        {"source": 0, "event": "message", "late": True, "data": snap, "save": "late"},
+        push(snap, "back"), {"hidden": True}, {"advance": 9000, "save": "hidden"},
+        {"hidden": False}, {"event": "open", "save": "open"}, push(snap, "again"),
+    ])
+    assert s["init"]["elements"]["conn"]["text"] == "Connecting…"
+    assert s["fresh"]["elements"]["conn"]["text"] == "Playing"
+    for name in ("expired", "late", "hidden", "open"):
+        el = s[name]["elements"]
+        assert el["conn"]["text"] == "Reconnecting…"
+        assert el["cue"]["text"] == "—"
+        assert el["strip-canvas"]["hidden"]
+        assert el["remote"]["disabled"]
+    assert len(s["hidden"]["sources"]) == 2
+    assert [v["readyState"] for v in s["again"]["sources"]] == [2, 2, 1]
+    assert s["again"]["elements"]["cue"]["text"] == "Warm Automatic"
+
+
+@needs_node
+@pytest.mark.parametrize("color", [[255, 255, 255], [255, 0, 0]])
+def test_flash_guard_and_quiet_second(tmp_path, color):
+    data = playing()
+    steps = []
+    for i in range(14):
+        data["preview"] = dict(cells=1, source="live", strip=color if i % 2 else [0]*3)
+        steps.extend([push(dict(data)), {"advance": 100, "save": str(i)}])
+    steps.extend([{"advance": 899, "save": "early"}, {"advance": 1}, push(data, "clear")])
+    states = scenario(tmp_path, steps)
+    assert states["1"]["elements"]["strip-canvas"]["lit"] == 1
+    for key in ("6", "9", "13", "early"):
+        assert states[key]["elements"]["strip-note"]["text"] == "Rapid changes · preview hidden"
+        assert states[key]["elements"]["strip-canvas"]["hidden"]
+    assert not states["clear"]["elements"]["strip-canvas"]["hidden"]
+
+
+
+@needs_node
+def test_navigation_shared_visibility_and_static_samples(tmp_path):
+    data = playing()
+    dark = dict(data, preview=dict(cells=1, source="live", strip=[0]*3))
+    s = scenario(tmp_path, [
+        push(data, "static"), push(dark, "frozen"),
+        {"id": "refreshStage", "event": "click", "save": "new"},
+        {"id": "visuals", "event": "click"},
+        {"id": "quick", "event": "click"}, {"hash": "#look", "save": "look"},
+        {"hidden": True}, {"hidden": False}, push(data), {"reduced": False, "save": "still"},
+        {"id": "lookVisuals", "event": "click", "save": "visible"},
+        {"hash": "#stage", "save": "back"},
+    ], reduced=True)
+    for name in ("static", "frozen"):
+        assert s[name]["elements"]["strip-canvas"]["lit"] > 0
+    assert s["new"]["elements"]["strip-canvas"]["lit"] == 0
+    assert s["look"]["focus"] == "brightness-slider"
+    for name in ("look", "still"):
+        assert s[name]["elements"]["lookSource"]["text"] == "Visuals hidden"
+        assert s[name]["elements"]["look-canvas"]["hidden"]
+    assert s["visible"]["elements"]["look-canvas"]["lit"] > 0
+    assert s["back"]["focus"] == "quick"
+    assert not [r for r in s["back"]["requests"] if r["method"] == "POST"]
+
+
+@needs_node
+def test_state_table_and_malformed_status(tmp_path):
+    data = playing()
+    steps = []
+    expected = {
+        "waiting": "Waiting for YARG", "signal_lost": "Signal lost", "unknown": "State unavailable",
+        "playing": "Playing", "paused": "Paused", "menu": "Menu", "score": "Score",
+        "calibration": "Calibration", "test": "Test mode",
+    }
+    for state in expected:
+        connected = state not in ("waiting", "signal_lost")
+        game = dict(data["game_state"], state=state, connected=connected)
+        steps.append(push(dict(data, game_state=game, connected=connected,
+                               test_active=state == "test"), state))
+    steps.extend([push(dict(data, game_state={"schema_version": 2}), "future"),
+                  push(dict(data, preview={"source": "live", "cells": 1, "strip": [999,0,0]}), "bad"),
+                  push({"connected": True}, "partial"), push(data),
+                  {"event": "message", "raw": "{", "save": "invalid"},
+                  push({"connected": True, "test_active": False}, "legacy"),
+                  push({"connected": False, "test_active": True}, "testing"),
+                  push({"connected": False, "test_active": False}, "gone")])
+    s = scenario(tmp_path, steps)
+    for state, headline in dict(expected, future="State unavailable", partial="Reconnecting…",
+                                invalid="Reconnecting…", legacy="Connected", testing="Test mode",
+                                gone="Disconnected").items():
+        el = s[state]["elements"]
+        assert el["conn"]["text"] == headline
+        assert el["testbar"]["hidden"] == (state not in ("test", "testing"))
+        assert el["remote"]["disabled"] == (state in ("future", "partial", "invalid"))
+    assert s["bad"]["elements"]["strip-canvas"]["hidden"]
+
+
+@needs_node
+def test_native_then_capped_retry_and_no_status_on_open(tmp_path):
+    steps = [push(playing()), {"event": "error"}, {"event": "open", "save": "native"},
+             push(playing(), "good")]
+    for i, delay in enumerate([1, 2, 4, 8, 8]):
+        steps.extend([{"event": "error", "closed": True}, {"advance": delay*1000-1, "save": str(i)},
+                      {"advance": 1}])
+    steps.append(push(playing(), "success"))
+    s = scenario(tmp_path, steps)
+    assert s["native"]["elements"]["conn"]["text"] == "Reconnecting…"
+    assert len(s["good"]["sources"]) == 1
+    for i in range(5):
+        assert len(s[str(i)]["sources"]) == i+1
+    assert len(s["success"]["sources"]) == 6
+    assert s["success"]["elements"]["conn"]["text"] == "Playing"

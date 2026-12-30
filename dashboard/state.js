@@ -1,136 +1,163 @@
-function update(d) {
-  updateAnomalies(d.anomalies);
-  const dot = document.getElementById('dot');
-  const conn = document.getElementById('conn');
-  if (d.connected || d.test_active) { dot.className = 'status-dot on'; conn.textContent = d.test_active ? 'Test Mode' : 'Connected'; }
-  else { dot.className = 'status-dot off'; conn.textContent = 'Disconnected'; }
-
-  const badge = document.getElementById('test-badge');
-  badge.className = d.test_active ? 'test-indicator on' : 'test-indicator off';
-  if (!d.connected && testRefused.indexOf('YARG') === 0) testRefused = '';
-  testEnded = d.test_ended || '';
-  showTestNote();
-
-  // Show/hide Stop Test button based on test state
-  document.getElementById('btn-stop').style.display = d.test_active ? '' : 'none';
-
-  document.getElementById('bpm').textContent = d.bpm || '\u2014';
-  document.getElementById('pps').textContent = d.packets_per_sec;
-  document.getElementById('ddp').textContent = d.ddp_frames_sent.toLocaleString();
-
-  if (d.cue !== lastCue) {
-    document.getElementById('cue').textContent = d.cue;
-    addLog('<span class="cue">CUE \u2192 ' + d.cue + '</span>');
-    lastCue = d.cue;
-  }
-
-  // Build identity — see `buildShown`. `version` is absent from a snapshot
-  // produced by an older bridge, so the line stays empty rather than reading
-  // "undefined" at the operator during exactly the deploy they are checking.
-  if (!buildShown && d.version && d.version.label) {
-    const b = document.getElementById('build-label');
-    b.textContent = d.version.label;
-    b.title = 'commit ' + (d.version.commit || 'unknown')
-            + (d.version.built ? '\nbuilt ' + d.version.built : '')
-            + '\nsource: ' + d.version.source;
-    b.classList.toggle('checkout', d.version.source !== 'image');
-    buildShown = true;
-  }
-
-  // HELD pill — the cue above is the last one received, not a live one. A
-  // separate element from the cue text, so the `d.cue !== lastCue` guard above
-  // (which only rewrites the text on a change) cannot leave this out of date.
-  document.getElementById('held-pill').classList.toggle('hidden', !d.cue_held);
-  document.getElementById('cue-held-note').classList.toggle('hidden', !d.cue_held);
-
-  // "not being sent" — the bridge is not driving the strip, so it composes no
-  // frames and the preview above is blank. Say which of the two reasons it is,
-  // because they need different things from the operator: an idle look is
-  // working as designed, a powered-off strip will not light until YARG starts.
-  // Independent of cue_held: either can happen without the other.
-  const notSending = d.output_live === false;
-  const source = (d.preview && d.preview.source) || (d.wled_power && d.wled_power.mode);
-  const note = document.getElementById('strip-note');
-  document.getElementById('strip-wrap').classList.toggle('not-sending', notSending);
-  note.classList.toggle('hidden', !notSending);
-  if (notSending) {
-    note.innerHTML = source === 'idle'
-      ? 'bridge not sending &mdash; the strip is running its idle look'
-      : 'bridge not sending &mdash; the strip is powered off';
-  }
-
-  // AUTO badge — YARG auto-generated venue track
-  document.getElementById('autogen-pill').classList.toggle('hidden', !d.auto_gen);
-  // PAUSED pill — YARG game is paused
-  document.getElementById('paused-pill').classList.toggle('hidden', !d.paused);
-  // Venue pill — YARG venue size (drives the density branching)
-  const venueEl = document.getElementById('venue-pill');
-  if (d.venue_size_id > 0) {
-    venueEl.textContent = d.venue_size.toUpperCase() + ' VENUE';
-    venueEl.classList.remove('hidden');
-  } else {
-    venueEl.classList.add('hidden');
-  }
-  // Song section — dedicated readout (drives the palette/energy bias)
-  document.getElementById('section').textContent =
-    d.song_section_id > 0 ? d.song_section.toUpperCase() : '—';
-  // Scene label under the connection card
-  const sceneEl = document.getElementById('scene-label');
-  if (d.scene && d.scene !== 'Unknown') {
-    sceneEl.textContent = 'Scene: ' + d.scene;
-  } else {
-    sceneEl.textContent = '';
-  }
-
-  // Star Power (v4): ACTIVE pill + charge/players readout
-  document.getElementById('sp-pill').classList.toggle('hidden', !d.sp_active);
-  const spEl = document.getElementById('sp-state');
-  if (d.sp_active) {
-    spEl.textContent = d.sp_active_count + (d.sp_active_count === 1 ? ' player' : ' players');
-  } else {
-    spEl.textContent = Math.round((d.sp_charge || 0) * 100) + '%';
-  }
-  // Camera cut (v4, parse-only): subject + directed flag
-  const camEl = document.getElementById('camera-label');
-  if (d.camera_subject) {
-    camEl.textContent = 'Camera: ' + d.camera_subject + (d.camera_directed ? ' (directed)' : '');
-  } else {
-    camEl.textContent = '';
-  }
-
-  const sh = d.strobe_hz;
-  if (sh !== lastStrobe) {
-    document.getElementById('strobe').textContent = sh > 0 ? sh + ' Hz' : 'Off';
-    if (sh > 0) addLog('<span class="strobe">STROBE ' + sh + ' Hz</span>');
-    else if (lastStrobe > 0) addLog('<span class="strobe">STROBE Off</span>');
-    lastStrobe = sh;
-  }
-
-  if (d.last_beat !== 0 && d.last_beat !== lastBeat) {
-    const names = {1:'MEASURE',2:'STRONG',3:'WEAK'};
-    addLog('<span class="beat">BEAT ' + (names[d.last_beat]||d.last_beat) + '</span>');
-    lastBeat = d.last_beat;
-  }
-
-  skIngest(d);
-
-  // Sync active button highlight with server state
-  if (!d.test_active && activePattern) {
-    highlightActivePattern('');
-  } else if (d.test_active && d.test_pattern !== activePattern) {
-    highlightActivePattern(d.test_pattern);
-  }
-
-  // Update WLED power info
-  updatePower(d.wled_power);
-
-  // Update render performance stats
-  if (d.render) updateRender(d.render);
-
-  // Update live strip / per-layer preview + beat indicator
-  updatePreview(d.preview);
-  updateBeat(d);
-
-  // Update settings (brightness, palette)
-  updateSettings(d.settings);
+/*
+ * One classic script. Register once with desk.register(render) in a view file.
+ * render(model, reason) runs at startup, on 'snapshot', 'offline', 'view'
+ * and 'paint'. Read desk.model, desk.view and desk.generation at action time.
+ * model.data is the received snapshot or null. model.game is schema 1 or null.
+ * model.online means fresh, model.writable also requires a supported schema
+ * or legacy status. model.state, connected, test, calibration, held, headline,
+ * context, output, cue and stopped have already been resolved. Only 'snapshot'
+ * confirms a write. Discard callbacks from an old generation. desk.paint()
+ * asks for a local redraw. desk.message(text) posts a polite result.
+ * Look and Check own #look and #check including #look-heading, #check-heading,
+ * #look-summary, #check-summary and #brightness-slider (quick-link target).
+ * Keep #look-canvas, #lookSource, #lookVisuals and #refreshLook. The service in
+ * preview.js owns these, shares the Stage sample and paints after render().
+ * desk.actions.stopTest and .endFlash are zero-argument callbacks owned by
+ * the controls. The shell owns the override bars and their focus restoration.
+ * Other view scripts can use byId(id) and put(id, text). Use unique IDs.
+ */
+const byId = id => document.getElementById(id);
+function put(id, value) {
+  const el = byId(id);
+  const text = String(value ?? '—');
+  if (el.textContent !== text) el.textContent = text;
 }
+const desk = {
+  model: null, view: 'stage', generation: 0, actions: {},
+  register(render) { this.views.push(render); },
+  views: [],
+  message(text) { put('message', text); },
+  paint() { renderPage('paint'); },
+};
+
+const headlines = {
+  playing:'Playing', paused:'Paused', menu:'Menu', score:'Score', calibration:'Calibration',
+  waiting:'Waiting for YARG', signal_lost:'Signal lost', test:'Test mode', unknown:'State unavailable',
+  connected:'Connected', disconnected:'Disconnected', connecting:'Connecting…', reconnecting:'Reconnecting…'
+};
+const objectBlock = value => value && typeof value === 'object' && !Array.isArray(value);
+const labelCase = value => typeof value === 'string' && value ?
+  value.toLowerCase().replace(/[_-]+/g, ' ').replace(/\b[a-z]/g, letter => letter.toUpperCase()) : '—';
+
+function normalize(data, offline, previous) {
+  const d = data || {};
+  const online = !!data;
+  const legacy = online && !('game_state' in d);
+  const g = d.game_state;
+  const supported = g?.schema_version === 1 && ['playing','paused','test','menu','score',
+    'calibration','waiting','signal_lost','unknown'].includes(g.state);
+  const game = supported ? g : null;
+  const connected = game ? game.connected === true : d.connected === true;
+  const test = game ? game.state === 'test' : d.test_active === true;
+  let state = game?.state || 'unknown';
+  if (!online) state = offline;
+  if (legacy) state = test ? 'test' : connected ? 'connected' : 'disconnected';
+  const song = state === 'playing' || state === 'paused';
+  const held = (legacy || state === 'signal_lost') && !connected && !test && d.cue_held === true;
+  const bridgeCue = d.cue_id === 32 ? 'No cue' : labelCase(d.cue);
+  const cue = song ? labelCase(game.cue?.name) :
+    state === 'signal_lost' && !held ? 'No cue' : bridgeCue;
+  const scene = typeof game?.scene === 'string' ? game.scene : '';
+  const contexts = {
+    waiting: 'No packets yet', signal_lost: Number.isFinite(game?.packet_age_ms) ?
+      'Last packet ' + Math.floor(game.packet_age_ms / 1000) + ' s ago' : 'Last packet age unknown',
+    test: connected ? 'YARG is taking over' : labelCase(d.test_pattern),
+    connecting:'Waiting for bridge status', reconnecting:'Bridge status unavailable',
+    unknown: scene || (connected ? 'Receiving packets' : 'Check packet version'),
+  };
+  const context = legacy ? 'Limited status' : contexts[state] || 'YARG / ' + (scene || headlines[state]);
+  const render = d.render;
+  const stopped = render?.alive === false || !!render?.fatal_error ||
+    !!(Array.isArray(d.anomalies?.open) && d.anomalies.open.some(e => e?.kind === 'render_dead'));
+  const errors = render?.ddp?.send_errors;
+  const old = previous?.errors;
+  const delta = Number.isFinite(errors) && Number.isFinite(old) && errors > old ? errors - old : 0;
+  const sendError = delta > 0 || (Array.isArray(d.anomalies?.open) &&
+    d.anomalies.open.some(e => e?.kind === 'ddp_errors'));
+  const live = game ? game.output_live : d.output_live;
+  const mode = game?.wled?.mode ?? d.wled_power?.mode;
+  const output = stopped ? 'Renderer stopped' : sendError ? 'Send errors' :
+    live === true ? 'Sending DDP' : live === false ? 'No DDP' : 'Output unavailable';
+  const reason = mode === 'idle' ? 'Idle look' : mode === 'off' ? 'Power off' : 'Output starting or stopped';
+  return {data, game, online, writable: legacy || supported, legacy, connected, test, state,
+          headline: headlines[state], context, song, held, bridgeCue, cue, stopped, errors, delta,
+          live, mode, output, reason, calibration: d.settings?.effects?.calibration === true};
+}
+
+function renderPage(reason) {
+  const m = desk.model;
+  const d = m.data;
+  const s = d?.settings;
+  const conn = document.getElementById('conn');
+  if (conn.textContent !== m.headline) {
+    conn.textContent = m.headline;
+    const play = m.state === 'playing';
+    const pause = m.state === 'paused';
+    const mark = byId('mark');
+    mark.hidden = m.headline.length > 12;
+    mark.className = 'mark ' + (play ? 'play' : m.state);
+    mark.textContent = play ? '▶' : pause ? 'Ⅱ' : m.state === 'test' ? '✓' : '·';
+  }
+  put('eyebrow', m.context);
+  put('send', m.output);
+  byId('send').classList.toggle('error', m.stopped || !!m.delta);
+  put('cue', m.cue);
+  put('cueLabel', m.song ? 'Lighting cue' : 'Bridge cue');
+  byId('held').hidden = !m.held;
+  const level = Number.isFinite(s?.brightness) ? Math.round(s.brightness * 100 / 255) + '%' : '—';
+  put('level', 'Brightness ' + level);
+  put('lookName', s?.palettes?.[s.palette] || s?.palette || 'Look');
+  for (const name of ['look','check','health']) put(name+'-summary', m.headline + ' · ' + m.output);
+  put('note', m.held ? 'The bridge still holds the last lighting cue.' :
+    m.state === 'waiting' ? 'Start YARG with data streaming enabled or open Check.' :
+    m.state === 'unknown' ? 'Check the packet version and layout in Health.' :
+    m.live === false && !m.stopped ? m.reason : '');
+  byId('note').classList.toggle('show', !!byId('note').textContent);
+  byId('connection').hidden = m.state !== 'reconnecting';
+  put('warning', !m.online ? 'Bridge status unavailable. Overrides may still be running.' : '');
+  for (const [bar, button, visible, ended] of [
+    ['testbar','stop',m.test,'Test ended'], ['flashbar','end-flash',m.calibration,'Calibration flash ended']
+  ]) {
+    if (!visible && document.activeElement === byId(button)) {
+      desk.message(m.online ? ended : 'Status unavailable. Override may still be running.');
+      byId('message').focus();
+    }
+    byId(bar).hidden = !visible;
+    byId(button).disabled = !m.writable;
+  }
+  put('patternText', m.test ? 'Test mode · ' + labelCase(d.test_pattern) : '');
+  for (const render of desk.views) render(m, reason);
+  visuals.paint(m, reason);
+}
+
+const pages = ['stage','look','check','health'];
+let returnTarget;
+function navigate(focus) {
+  const hash = location.hash.slice(1);
+  const next = pages.includes(hash) ? hash : 'stage';
+  const from = desk.view;
+  desk.view = next;
+  for (const name of pages) {
+    byId(name).hidden = name !== next;
+    const link = byId('nav-' + name);
+    if (name === next) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  renderPage('view');
+  if (!focus) return;
+  if (next === 'stage' && returnTarget) {
+    byId(returnTarget).focus();
+  } else {
+    window.scrollTo(0, 0);
+    const heading = next === 'stage' ? 'stateLine' : next + '-heading';
+    byId(next === 'look' && from === 'stage' && returnTarget === 'quick' ?
+         'brightness-slider' : heading).focus();
+  }
+  if (next === 'stage') returnTarget = null;
+}
+for (const id of ['quick','open-health']) {
+  byId(id).addEventListener('click', () => { if (desk.view === 'stage') returnTarget = id; });
+}
+window.addEventListener('hashchange', () => navigate(true));
+byId('stop').onclick = () => desk.actions.stopTest();
+byId('end-flash').onclick = () => desk.actions.endFlash();

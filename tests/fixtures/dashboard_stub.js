@@ -111,6 +111,7 @@ class El extends Target {
     this.children.splice(i, 1);
     return c;
   }
+  removeAttribute(k) { delete this.attrs[k]; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   focus() {
@@ -171,6 +172,9 @@ for (const m of html.replace(/<script>[\s\S]*?<\/script>/g, '').matchAll(/<(\w+)
   const id = m[0].match(/\sid="([^"]+)"/);
   const el = new El(m[1]);
   if (id) el.id = id[1];
+  if (/\shidden\b/.test(m[0])) el.hidden = true;
+  if (m[0].includes('class="')) el.className = m[0].match(/class="([^"]*)"/)[1];
+  for (const [, key, value] of m[0].matchAll(/ data-(\w+)="([^"]*)"/g)) el.dataset[key] = value;
   for (const [, type, code] of m[0].matchAll(/\son(\w+)="([^"]+)"/g)) {
     inline.push({ el, type, code });
   }
@@ -257,9 +261,11 @@ class EventSource extends Target {
   }
 }
 
+const motion = Object.assign(new Target(), {matches: !!input.reduced});
 const sandbox = Object.assign(new Target(), {
   console, Math, JSON, Date: ClockDate, Promise, document, fetch, EventSource,
   performance: { now: () => clock },
+  location: {hash: input.hash || ''}, matchMedia: () => motion, scrollTo() {},
   requestAnimationFrame: fn => schedule(() => fn(clock), 16 - clock % 16),
   cancelAnimationFrame: id => tasks.delete(id),
   setTimeout: (fn, delay, ...args) => schedule(() => fn(...args), delay),
@@ -276,6 +282,7 @@ function dump() {
   const out = {};
   for (const [id, el] of byId) {
     out[id] = { text: String(el.textContent), cls: el.className, html: el.innerHTML, lit: el.lit,
+                hidden: !!el.hidden, attrs: el.attrs,
                 kids: el.children.length, value: el.value, checked: el.checked, disabled: el.disabled };
   }
   return out;
@@ -299,6 +306,14 @@ async function scenario() {
       document.hidden = step.hidden;
       document.visibilityState = step.hidden ? 'hidden' : 'visible';
       document.dispatchEvent({ type: 'visibilitychange' });
+    }
+    if ('hash' in step) {
+      sandbox.location.hash = step.hash;
+      vm.runInContext("window.dispatchEvent({type: 'hashchange'})", ctx);
+    }
+    if ('reduced' in step) {
+      motion.matches = step.reduced;
+      motion.dispatchEvent({type: 'change'});
     }
     if ('id' in step) dispatch(step);
     else if (step.event) {

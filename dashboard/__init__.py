@@ -3,13 +3,13 @@
 from pathlib import Path
 
 VIEWS = (
-    "health.html", "status.html", "preview.html", "pod.html", "log.html",
-    "controls.html", "patterns.html",
+    "status.html",
+    "controls.html", "patterns.html", "health.html",
 )
 # Classic scripts share a single scope. Keep declarations before startup.
 SCRIPTS = (
-    "zones.js", "pod.js", "log.js", "controls.js", "idle.js", "settings.js",
-    "output.js", "patterns.js", "preview.js", "health.js", "state.js", "stream.js",
+    "state.js", "preview.js", "controls.js", "idle.js", "settings.js",
+    "output.js", "patterns.js", "remote.js", "health.js", "stage.js", "stream.js",
 )
 FILES = ("page.html", "dashboard.css", *VIEWS, *SCRIPTS)
 

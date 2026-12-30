@@ -12,7 +12,7 @@ function updateAnomalies(a) {
     state.innerHTML = '<span style="color:var(--dim);font-weight:400">Anomaly detection is off (ANOMALY_DETECTION=0)</span>';
     return;
   }
-  const open = a.open || [];
+  const open = Array.isArray(a.open) ? a.open.filter(Boolean) : [];
   const alerts = open.filter(e => e.level === 'ALERT').length;
   const warns = open.filter(e => e.level === 'WARN').length;
   card.className = 'card health-card' + (alerts ? ' alert' : warns ? ' warn' : '');
@@ -33,7 +33,7 @@ function updateAnomalies(a) {
     (a.song ? ' · ' + a.song : '') + (a.errors ? ' · detector errors ' + a.errors : '');
   if (a.seq === anomalySeq) return;   // the list only changes when an event arrives
   anomalySeq = a.seq;
-  const recent = a.recent || [];
+  const recent = Array.isArray(a.recent) ? a.recent.filter(Boolean) : [];
   document.getElementById('anomaly-recent').innerHTML = recent.length ? recent.map(e =>
     '<div class="health-item"><span class="ts">' + escHtml(e.time) + '</span>' +
     '<span class="pill lvl-' + e.level + '">' + e.level + '</span>' +
