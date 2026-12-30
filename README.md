@@ -283,6 +283,54 @@ returns events after sequence number N. WARN items are heuristics; treat them as
 relays this feed with song titles and adds the checks the bridge can't make
 about itself (see `tools/RUNBOOK.md`).
 
+### Read-only game state
+
+Use `GET /api/game-state` to check the most recent YARG input. Replace the
+host and port placeholders with the bridge's status endpoint.
+
+```sh
+curl --fail --silent --show-error 'http://<host>:<STATUS_PORT>/api/game-state'
+```
+
+The bridge returns HTTP 200 and a JSON object even while waiting for a sender,
+after signal loss or if rendering has failed. Treat a failed read as unavailable
+and discard any previous song details. The same object appears as `game_state`
+in `GET /api/status` and each `/events` update. The status endpoint reports
+renderer health separately with HTTP 200 or 503.
+
+Check `in_song == true` to include paused songs. Use `state == "playing"` for
+actions that should stop during a pause. A replay can supply the packets.
+The bridge cannot identify a song or its exact start and end.
+
+The bridge trusts complete v1, v3, v4 and v5 layouts. A fresh packet with
+an unsupported version, missing fields or fewer star power entries than
+declared clears the previous song and gives `unknown`. Version 1 can identify
+Gameplay but lacks reliable pause information. Practice first appeared later.
+
+Schema 1 always includes these keys. A JSON `null` means unavailable.
+Readers should ignore additional fields.
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | Response format, currently 1. |
+| `state` | `test` takes priority during local tests, including sender handover. Otherwise `waiting` until the first accepted packet, then `signal_lost` at 3 seconds of silence. Fresh input gives `menu`, `score`, `calibration`, `playing`, `paused` or `unknown` when uncertain. |
+| `connected` | The last accepted packet is less than 3 seconds old, even during tests or when the layout is uncertain. |
+| `packet_age_ms`, `datagram_version` | Whole milliseconds since receipt and sender format version. Both start null and remain available after loss. |
+| `scene` | Menu, Score, Calibration, Gameplay or Practice when reliable. An uncertain pause can still leave a known scene. |
+| `in_song` | True for playing and paused, false for menu, score and calibration, otherwise null. |
+| `paused` | True when paused, false when playing, otherwise null. |
+| `cue` | Sender lighting cue with numeric `id` and enum `name`. Zero is DEFAULT. No cue (32) and unrecognized IDs give null. |
+| `section` | Latest Verse or Chorus tag, null for an empty or unknown section. |
+| `bpm` | Finite positive tempo from the packet, otherwise null. |
+| `performers` | `spotlight` and `singalong` bitmasks. Guitar 1, bass 2, drums 4, vocals 8, keyboard 16. Zero and unknown bits are preserved. |
+| `star_power` | From v4, `active` indicates any active meter, `active_count` counts them and `charge` is the fullest meter divided by 255, including inactive meters. An empty list gives false, 0 and 0. Earlier versions give null. |
+| `output_live` | The last render passed the DDP send gate and the renderer has no fatal error. A send error can still occur. |
+| `wled` | Cached controller `mode` (live, idle or off) and `reachable`, or null without a power manager. Mode is the bridge's belief. Reachability starts false. Neither field confirms pixel delivery. |
+
+Only `playing` and `paused` carry cue, section, BPM, performers and star power.
+Signal loss clears these fields immediately, even while the bridge holds the
+last cue for output. The full status snapshot reports that separately as `cue_held`.
+
 ### Test Controls
 
 The dashboard includes a **Test Patterns** panel for triggering cues directly from the browser:

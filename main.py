@@ -33,6 +33,7 @@ from config import (
     ANOMALY_DETECTION, ANOMALY_DIR,
     LOG_LEVEL,
 )
+from protocol import schema
 from protocol.yarg_packet import (
     parse_packet, BeatByte, CueByte, KeyframeByte, StrobeSpeed,
     KNOWN_DATAGRAM_VERSIONS,
@@ -67,6 +68,20 @@ CALIBRATION_MAX_S = 600.0     # calibration mode switches itself off after this
 # YARG queues these events, so a hitch can legitimately release a handful on
 # consecutive datagrams, which is why the bar is not 2.
 STUCK_ONESHOT_RUN = 8
+
+
+def _complete_layout(version: int, data: bytes) -> bool:
+    """Rendering tolerates partial input. Game state requires every declared pair."""
+    if version not in schema.KNOWN_VERSIONS:
+        return False
+    layout = schema.LAYOUTS[version]
+    if len(data) < layout.size:
+        return False
+    offset = layout.star_power_count
+    if offset is None:
+        return True
+    declared = data[offset] | (data[offset + 1] << 8)
+    return declared <= (len(data) - layout.size) // 2
 
 
 class YARGProtocol(asyncio.DatagramProtocol):
@@ -116,7 +131,7 @@ class YARGProtocol(asyncio.DatagramProtocol):
         if pkt is None:
             return
 
-        self.tracker.on_packet()
+        self.tracker.on_packet(pkt, _complete_layout(pkt.datagram_version, data))
 
         # Datagram-version guard. parse_packet knows one layout per version
         # range; an unknown version parses at the newest known offsets, but

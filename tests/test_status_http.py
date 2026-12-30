@@ -12,6 +12,8 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -19,6 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import status_server  # noqa: E402
 from status_server import StatusServer, StatusTracker, _same_origin  # noqa: E402
+from replay.player import ReplayBridge  # noqa: E402
+from test_sender import build_packet  # noqa: E402
 
 
 class _Settings:
@@ -218,6 +222,85 @@ def test_get_routes_still_answer():
         return [(await _request(port, "GET", p))[0]
                 for p in ("/", "/api/status", "/api/settings", "/api/capture", "/api/wled")]
     assert _serve(go, settings=_Settings()) == [200] * 5
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", "/api/game-state"), ("HEAD", "/api/game-state"),
+    ("GET", "/api/game-state/"), ("GET", "/api/game-state?extra"),
+])
+def test_game_state_requires_exact_get(method, path):
+    async def go(_server, port):
+        return await _request(port, method, path)
+    assert _serve(go)[0] == 404
+
+
+def test_game_state_waiting_skips_diagnostics():
+    async def go(server, port):
+        server.tracker.anomalies = Mock()
+        server.tracker.on_snapshot = Mock()
+        result = await _request(port, "GET", "/api/game-state")
+        server.tracker.anomalies.summary.assert_not_called()
+        server.tracker.on_snapshot.assert_not_called()
+        server.settings.snapshot.assert_not_called()
+        server.capture.snapshot.assert_not_called()
+        return result
+    status, _, body = _serve(go, settings=Mock(), capture=Mock())
+    assert status == 200
+    assert json.loads(body) == StatusTracker().snapshot()["game_state"]
+
+
+@pytest.mark.parametrize("age,failed,state", [
+    (0, False, "playing"), (0, True, "playing"), (3, True, "signal_lost"),
+])
+def test_game_state_matches_status_and_events(monkeypatch, age, failed, state):
+    bridge = ReplayBridge(start_time=10)
+    monkeypatch.setattr(status_server, "time", SimpleNamespace(monotonic=lambda: bridge.now))
+    power = Mock()
+    power.power_snapshot.return_value = {"mode": "live", "reachable": True, "wifi": {}}
+
+    async def go(server, port):
+        server.tracker = tracker = bridge.tracker
+        data = bytearray(build_packet(bpm=float("nan")))
+        data[6:8] = bytes([2, 1])
+        bridge.feed(bytes(data))
+        bridge.advance_to(10 + age)
+        tracker.on_render([0] * 4, 0, 90, ddp_sent=True)
+        tracker.render_thread = SimpleNamespace(
+            failed=failed, render_stats=dict, preview_snapshot=Mock(return_value={"strip": []}))
+        small, head, body = await _request(port, "GET", "/api/game-state",
+                                           headers={"Origin": "null"})
+        assert small == 200 and "content-type: application/json" in head
+        assert "cache-control: no-store" in head and "access-control-" not in head
+        power.power_snapshot.assert_called_once_with()
+        direct = json.loads(body)
+        assert direct["state"] == state and direct["output_live"] is (not failed)
+        assert direct["bpm"] is None
+        assert direct["wled"] == {"mode": "live", "reachable": True}
+        assert direct == tracker.game_state(wled_power=power)
+        tracker.render_thread.preview_snapshot.assert_not_called()
+
+        health, head, body = await _request(port, "GET", "/api/status")
+        assert health == (503 if failed else 200)
+        assert "cache-control: no-store" not in head
+        full = json.loads(body)
+        assert full["game_state"] == direct
+        assert {"settings", "preview", "wled_power", "capture", "version"} <= full.keys()
+
+        reader, writer = await asyncio.open_connection(server.host, port)
+        writer.write(b"GET /events HTTP/1.1\r\n\r\n")
+        await writer.drain()
+        await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=5)
+        task = asyncio.create_task(tracker.broadcast_loop(wled_power=power))
+        try:
+            event = await asyncio.wait_for(reader.readline(), timeout=5)
+            assert event.startswith(b"data: ")
+            assert json.loads(event[6:])["game_state"] == direct
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            writer.close()
+
+    _serve(go, wled_power=power, settings=_Settings(), capture=SimpleNamespace(snapshot=dict))
 
 
 def test_a_bad_content_length_is_a_400():
