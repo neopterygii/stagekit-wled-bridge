@@ -8,7 +8,7 @@
 <section class="panel">
 <div class="row"><h2><label for="brightness-slider">Brightness</label></h2><div class="reading"><output id="brightness-value" for="brightness-slider">—</output>
 <small id="brightness-raw"></small></div></div>
-<canvas id="look-canvas" class="track" width="60" height="1" role="img" aria-label="Outgoing sample" hidden></canvas>
+<div class="look-frame"><canvas id="look-canvas" class="track" width="60" height="1" role="img" aria-label="Outgoing sample" hidden></canvas></div>
 <div class="row previewLine"><small id="lookSource"></small><button class="text visuals" id="lookVisuals">Hide visuals</button></div>
 <button class="refresh" id="refreshLook" hidden>Refresh sample</button>
 
@@ -67,7 +67,9 @@
 #check .strobe-group button{margin:0;min-height:48px}
 #look .range{gap:8px;margin:8px 0}
 #look .range button{min-height:48px}
-#look .track{margin:8px 0}
+/* The frame keeps its height while the preview is hidden, so the slider never moves. */
+.look-frame{position:relative;height:44px;margin:8px 0;box-sizing:border-box;border:1px dashed #343c40;border-radius:10px;background:#15191c}
+#look .track{position:absolute;inset:-1px;width:calc(100% + 2px);box-sizing:border-box}
 #look .edit,#check .edit{margin-top:16px}
 :is(#look,#check) label,#idle-look summary{font-weight:600}
 #look summary{cursor:pointer;padding-block:12px;min-height:48px}

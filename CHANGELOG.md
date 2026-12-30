@@ -18,13 +18,23 @@ unless you move the new Output Delay slider. It covers the changes merged on
 
 ### New
 
-- **Output Delay.** A slider under *Timing & output*, 0 to 500 ms, default 0.
+- **A new dashboard.** Four views: *Stage* says whether YARG is playing, paused
+  or gone, what cue is on and what the strip is being sent. *Look* has
+  brightness, palettes and effects. *Check* has test patterns, alignment, output
+  and power. *Health* explains problems in plain words. It fits a phone, and a
+  change reads *Applied* only once the bridge reports it.
+- **Flash protection for the previews.** The dashboard hides its moving previews
+  during strobes, calibration and large rapid changes. *Hide visuals* turns them
+  off. Neither affects the lights.
+- **`GET /api/game-state`.** A small read-only answer for scripts and home
+  automation: playing, paused, menu, signal lost and so on. See the README.
+- **Output Delay.** A control under *Check → Alignment*, 0 to 500 ms, default 0.
   It holds every frame that long before sending it, to line the strip up with
   the game's picture and sound. It can only make the light later. At 0 nothing
   changes. When the delay is first raised from 0, and each time the bridge
   starts sending again after being idle, the strip is black for the length of
   the delay.
-- **Calibration Flash.** A toggle under the effect switches. While it is on
+- **Calibration Flash.** Started under *Check → Alignment* while a song plays. While it is on
   the stage look is replaced by a white flash on every beat YARG sends. Play a
   song and raise Output Delay until the flash lands on the beat. It turns
   itself off after 10 minutes and is always off after a restart. Leave both
@@ -51,6 +61,9 @@ unless you move the new Output Delay slider. It covers the changes merged on
 
 ### Fixed
 
+- **A late Stop no longer blanks the strip.** Stopping when no test was running
+  could leave it dark mid-song until the next cue change.
+- **Practice mode no longer raises a false "scene id 5" alert.**
 - **A stuck one-shot input can no longer pin an overlay on.** Beat, keyframe
   and bonus-effect inputs that stay set for eight consecutive packets are
   treated as stuck and ignored until they clear. This bounds the damage

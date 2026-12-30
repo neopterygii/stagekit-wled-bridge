@@ -39,11 +39,11 @@ the repo. Query the running container when an item needs live evidence
 template" as a backlog step.
 
 **Design of the next two pushes, including the dashboard UI/UX** (`feature`):
-Push 1 IN PROGRESS (Codex workers, 2026-12-30) on `push1/*` branches, integrated
-on `push1/integration`. Push 2 not started. Design:
-[plan](docs/design/next-two-pushes.md), [dashboard](docs/design/dashboard-ux.md).
-W4 is part of push 1, so do not start it separately. The design work also turned
-up three bugs, all reproduced on synthetic input and all fixed by push 1:
+Push 1, Stage at a glance, DONE (Codex and Claude, 2026-12-30): the four-view
+dashboard, the read-only half of W4 and the fixes below. Still to check: a real
+phone, Safari/WebKit, a screen reader and the rig. Push 2, See the beat, OPEN.
+[Plan](docs/design/next-two-pushes.md), [dashboard](docs/design/dashboard-ux.md).
+Three bugs found by the design work, reproduced on synthetic input and fixed:
 
 - A Stop sent while YARG is playing and no test is running blanks the strip until
   the cue next changes. The page hides the button then, so it takes a late tap or
@@ -53,7 +53,9 @@ up three bugs, all reproduced on synthetic input and all fixed by push 1:
 
 In order:
 
-1. **W4 — read-only state, optionally over MQTT** (`feature`).
+1. **Push 2 — See the beat** (`feature`), designed in the plan above. W4's
+   read-only state shipped with push 1 as `GET /api/game-state`; its optional
+   MQTT half stays open.
 2. **W5 — WLED controller backup and recovery** (`ops`). The controller is
    already on 16.0.1, so there is no upgrade to qualify; what is left is
    operator work at the device. [Write-up below](#open-ops--w5-be-able-to-put-the-wled-controller-back).
