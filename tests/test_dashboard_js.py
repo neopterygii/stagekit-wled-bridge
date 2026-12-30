@@ -297,10 +297,17 @@ def test_older_bridge_payload_does_not_break_the_page(page, older_page):
     assert older_page["bare"]["build-label"]["text"] == BUILD_INFO["label"]
 
 
-def test_idle_editor_is_filled_from_the_wled_capabilities(page):
+def test_idle_editor_is_filled_from_the_wled_capabilities(tmp_path):
     """/api/wled is fetched once and its names become the select options."""
-    assert page["live"]["idle-effect"]["kids"] == len(_Api.effects)
-    assert page["live"]["idle-palette"]["kids"] == len(_Api.palettes)
+    states = scenario(tmp_path, [push(idle_snapshot(), "initial"),
+                                 {"id": "idle-look", "event": "toggle", "open": True},
+                                 {"id": "idle-look", "event": "toggle", "open": False},
+                                 {"id": "idle-look", "event": "toggle", "open": True, "save": "loaded"}])
+    assert not states["initial"]["requests"]
+    assert [r["url"] for r in states["loaded"]["requests"]] == ["/api/wled"]
+    elements = states["loaded"]["elements"]
+    assert elements["idle-effect"]["kids"] == len(_Api.effects)
+    assert elements["idle-palette"]["kids"] == len(_Api.palettes)
 
 
 def test_no_element_ever_reads_undefined_or_nan(page, older_page):
@@ -332,29 +339,35 @@ def test_the_harness_fails_when_the_script_throws(tmp_path):
 def test_scripted_timers_and_controls(tmp_path):
     result = _run(tmp_path, steps=[
         {"source": 0, "event": "open"},
-        {"source": 0, "event": "message", "data": live_snapshot()},
+        {"source": 0, "event": "message", "data": off_snapshot()},
         {"id": "brightness-slider", "event": "focus"},
+        {"id": "brightness-slider", "event": "pointerdown"},
         {"id": "brightness-slider", "event": "input", "value": "24"},
         {"advance": 79, "save": "editing"},
         {"id": "brightness-slider", "event": "input", "value": "42"},
         {"advance": 79, "save": "replaced"},
+        {"id": "brightness-slider", "event": "pointerup"},
         {"advance": 1, "save": "sent"},
         {"id": "brightness-slider", "event": "blur"},
-        {"id": "btn-power", "event": "click", "save": "toggle"},
+        {"id": "power-on", "event": "click", "save": "confirm"},
+        {"id": "accept-action", "event": "click", "save": "toggle"},
     ])
     assert result.returncode == 0, result.stderr
     states = json.loads(result.stdout)
     for name in ("editing", "replaced"):
         assert states[name]["focus"] == "brightness-slider"
-        assert [r["url"] for r in states[name]["requests"]] == ["/api/wled"]
+        assert not states[name]["requests"]
     sent = states["sent"]
     assert sent["now"] == 159
-    assert sent["elements"]["conn"]["text"] == "State unavailable"
-    assert len(sent["requests"]) == 2
-    assert sent["requests"][1]["method"] == "POST"
-    assert json.loads(sent["requests"][1]["body"]) == {"brightness": 42}
-    assert states["toggle"]["focus"] == ""
+    assert sent["elements"]["conn"]["text"] == "Waiting for YARG"
+    assert len(sent["requests"]) == 1
+    assert sent["requests"][0]["method"] == "POST"
+    assert json.loads(sent["requests"][0]["body"]) == {"brightness": 42}
+    assert states["confirm"]["focus"] == "cancel-action"
+    assert len(states["confirm"]["requests"]) == 1
+    assert states["toggle"]["focus"] == "power-on"
     assert states["toggle"]["requests"][-1]["url"] == "/api/power"
+    assert json.loads(states["toggle"]["requests"][-1]["body"]) == {"action": "on"}
 
 
 @needs_node
