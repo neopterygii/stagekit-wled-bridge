@@ -2021,9 +2021,9 @@ class StatusServer:
         self.capture = capture
         # Called when YARG starts sending while a test pattern runs. Wired to
         # YARGProtocol.release_latched_state, which clears the engine and the
-        # protocol's change detectors together so YARG's next datagram re-sends
-        # its whole state instead of comparing equal to what it sent before.
+        # protocol's change detectors together before the first packet lands.
         self.on_yarg_takeover = on_yarg_takeover
+        self._owns_strobe = False
         self._clock = clock
         self._test_deadline = 0.0
         # POST path -> handler taking the JSON body, returning (status, message).
@@ -2055,7 +2055,9 @@ class StatusServer:
         from protocol.yarg_packet import KeyframeByte
         beat_count = 0
         try:
-            while True:
+            # The task itself identifies this generation. A late wakeup after
+            # replacement or handover must never touch the new owner's state.
+            while self._beat_task is _current_task():
                 if self.tracker.connected:
                     self._end_test("yarg")
                     return
@@ -2082,18 +2084,33 @@ class StatusServer:
         except asyncio.CancelledError:
             pass
 
+    def on_yarg_packet(self):
+        """Yield synchronously after parsing, before the receiver checks its gates."""
+        if self.tracker.test_active:
+            self._end_test("yarg")
+        elif self._owns_strobe:
+            self._owns_strobe = False
+            # A returning strobe can equal the last byte from the old stream.
+            self.on_yarg_takeover()
+
     def _end_test(self, reason: str = ""):
         """Leave test mode. `reason` is "" for an operator stop.
 
         Safe to call from inside the beat task: it drops the task reference
         without cancelling, and the caller returns.
         """
+        if not self.tracker.test_active:
+            if self._owns_strobe:
+                self._owns_strobe = False
+                self.engine.on_strobe(StrobeSpeed.OFF)
+            return
         task, self._beat_task = self._beat_task, None
         if task is not None and task is not _current_task():
             task.cancel()
         self.tracker.test_active = False
         self.tracker.test_pattern = ""
         self.tracker.test_ended = reason
+        self._owns_strobe = False
         if reason == "yarg" and self.on_yarg_takeover is not None:
             # YARG's cue may already be in the engine, with the protocol's
             # change detector holding the same byte. Clearing the engine alone
@@ -2133,6 +2150,7 @@ class StatusServer:
             self.engine.bpm = bpm
             self.engine.on_cue(cue_byte)
             self.engine.on_strobe(StrobeSpeed.OFF)
+            self._owns_strobe = False
             self.tracker.on_cue(cue_byte)
             self.tracker.test_active = True
             self.tracker.test_pattern = pattern
@@ -2150,7 +2168,9 @@ class StatusServer:
                 "medium": StrobeSpeed.MEDIUM, "fast": StrobeSpeed.FAST,
                 "fastest": StrobeSpeed.FASTEST,
             }
-            self.engine.on_strobe(strobe_map.get(level, StrobeSpeed.OFF))
+            speed = strobe_map.get(level, StrobeSpeed.OFF)
+            self.engine.on_strobe(speed)
+            self._owns_strobe = speed != StrobeSpeed.OFF
             return 200, f"Strobe {level}"
 
         elif action == "bpm":
