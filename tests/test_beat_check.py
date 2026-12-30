@@ -271,6 +271,28 @@ def test_cancellation_before_task_enters(monkeypatch):
     asyncio.run(run())
 
 
+def test_late_check_cancellation_cannot_clear_a_returning_packet(monkeypatch):
+    async def run():
+        r = Rig(monkeypatch)
+        packet = build_packet(cue=CueByte.VERSE, beat=BeatByte.STRONG,
+                              camera_subject=2, strobe=StrobeSpeed.SLOW)
+        r.protocol.datagram_received(packet, ())
+        r.tracker._last_packet_time = 0
+        old = r.start()
+        r.server._handle_test_action({"action": "stop"})
+        r.server._handle_test_action({"action": "pattern", "pattern": "sweep"})
+        r.protocol.datagram_received(packet, ())
+        await r.sleep(0)
+        await r.sleep(0)
+        assert old.cancelled() and r.server._beat_task is None
+        assert r.engine.session == 4 and r.tracker.test_ended == "yarg"
+        assert r.tracker.current_cue == r.engine.get_effects()["cue"] == CueByte.VERSE
+        assert r.engine.last_beat_at == r.now and r.engine._beat_count == 1
+        assert r.engine.strobe_byte == StrobeSpeed.SLOW
+        assert r.tracker.camera_subject == 2
+    asyncio.run(run())
+
+
 def test_neutral_launch_repeats_after_paused_input(monkeypatch):
     async def run():
         r = Rig(monkeypatch)
@@ -298,6 +320,8 @@ def test_neutral_launch_repeats_after_paused_input(monkeypatch):
         assert motion and r.engine.motion_sources == motion
         for effects in (first, second):
             effects.pop("cue_change_at")
+        assert first.pop("session") == 1
+        assert second.pop("session") == 3
         assert second == first
         r.server._handle_test_action({"action": "stop"})
         assert r.engine.last_beat_at == 0

@@ -119,7 +119,7 @@ class YARGProtocol(asyncio.DatagramProtocol):
     def bind_test_controls(self, server: StatusServer):
         """Pair the pre-dispatch handover with the receiver's change-gate reset."""
         self._test_controls = server
-        server.on_yarg_takeover = self.release_latched_state
+        server.on_test_boundary = self._rearm_inputs
 
     def datagram_received(self, data: bytes, addr: tuple) -> None:
         # Record before parsing, so a capture holds exactly what arrived —
@@ -339,6 +339,13 @@ class YARGProtocol(asyncio.DatagramProtocol):
         mutating them, so a reader sees the old set or the new one, never a
         half-cleared one.
         """
+        self._rearm_inputs()
+        self.engine.on_cue(CueByte.NO_CUE)
+        self.engine.on_strobe(StrobeSpeed.OFF)
+        self.tracker.on_cue(CueByte.NO_CUE)
+
+    def _rearm_inputs(self):
+        """Accept the next packet in full, even if every byte repeats."""
         self._last_cue = -1
         self._last_strobe = -1
         self._last_camera_subject = -1
@@ -351,9 +358,6 @@ class YARGProtocol(asyncio.DatagramProtocol):
         if self._stuck:
             self._stuck = ()
             self.tracker.stuck_inputs = []
-        self.engine.on_cue(CueByte.NO_CUE)
-        self.engine.on_strobe(StrobeSpeed.OFF)
-        self.tracker.on_cue(CueByte.NO_CUE)
 
 
 class DeviceMode:
@@ -868,8 +872,7 @@ class RenderThread(threading.Thread):
     this thread via engine.tick() — immune to event-loop congestion.
 
     Communication with the asyncio world:
-      - engine.zones / engine.get_effects() are read directly (list/dict
-        copies are naturally atomic for CPython due to the GIL)
+      - engine.session_lock keeps a test reset out of a frame's engine reads
       - settings.brightness / settings.zone_colors go through BridgeSettings'
         own threading.Lock
       - wled_power.is_on is a simple bool read (GIL-safe)
@@ -1123,13 +1126,6 @@ class RenderThread(threading.Thread):
                                            self._settings.palette_ramp)
             self._cached_palette = palette_name
 
-        # Advance time-based patterns (zone bitmasks computed from the injected
-        # clock — immune to asyncio event-loop congestion). This runs whether or
-        # not we are sending: it is what keeps beat phase, cue counters and
-        # strobe coherent, so resuming output picks up mid-song rather than
-        # restarting every pattern from zero.
-        self._engine.tick(now)
-
         # Are we driving the strip at all? While the bridge is idle the strip
         # is running WLED's own idle look and our frames would go nowhere, so
         # composing them is pure waste — and, until 2026-08-25, it was also the
@@ -1162,6 +1158,9 @@ class RenderThread(threading.Thread):
             self._fade_duration = 0.0
         self._was_live = live
         if not live:
+            # Keep motion and counters advancing even while output is idle.
+            with self._engine.session_lock:
+                self._engine.tick(now)
             # Nothing held may survive into the next song.
             self._delay_flush()
             self._frames_idle += 1
@@ -1180,18 +1179,27 @@ class RenderThread(threading.Thread):
 
         # Operator blur strength (dashboard slider) — fog stacks on top of
         # this in the engine. Synced each frame so a drag lands live.
-        self._engine.set_blur_base(self._settings.blur_amount)
+        blur = self._settings.blur_amount
 
         # Venue sparkle + song-section intensity (dashboard sliders), plus
         # the discrete venue chase toggle. Synced each frame; chase-mask
         # changes take effect at the next cue launch.
-        self._engine.set_venue_intensity(self._settings.venue_intensity)
-        self._engine.set_venue_patterns_enabled(
-            self._settings.effect_enabled("venue_patterns"))
-        self._engine.set_section_intensity(self._settings.section_intensity)
+        venue = self._settings.venue_intensity
+        patterns = self._settings.effect_enabled("venue_patterns")
+        section = self._settings.section_intensity
 
-        # Get effects (consumes and clears transient flags)
-        effects = self._engine.get_effects()
+        # A test boundary replaces these buffers. Finish the tick and take
+        # their references with the matching effects before letting it publish.
+        with self._engine.session_lock:
+            self._engine.tick(now)
+            self._engine.set_blur_base(blur)
+            self._engine.set_venue_intensity(venue)
+            self._engine.set_venue_patterns_enabled(patterns)
+            self._engine.set_section_intensity(section)
+            effects = self._engine.get_effects()
+            zones = self._engine.zones
+            levels = self._engine.zone_cell_levels
+            motion = self._engine.motion_sources
         # Mapper scales frame-count effects (sparkle life) by FPS so
         # they hold their wall-clock duration at any render rate.
         effects["fps"] = fps
@@ -1214,13 +1222,13 @@ class RenderThread(threading.Thread):
         # Render pixels
         reverse = self._settings.direction == "reverse"
         pixel_data = self._mapper.render(
-            self._engine.zones,
+            zones,
             zone_colors=self._cached_colors,
             effects=effects,
             brightness=brightness,
             reverse=reverse,
-            zone_cell_levels=self._engine.zone_cell_levels,
-            motion_sources=self._engine.motion_sources,
+            zone_cell_levels=levels,
+            motion_sources=motion,
             preview=want_preview,
             palette_ring=self._cached_ring,
             palette_strictness=self._settings.palette_strictness,

@@ -380,6 +380,24 @@ class StatusTracker:
             "fog": self.fog,
         }
 
+    def reset_test_inputs(self):
+        """Clear latched inputs while retaining receipts, counters and frame history."""
+        self.on_cue(CueByte.NO_CUE)
+        self.on_scene(SceneIndexByte.UNKNOWN)
+        self.on_auto_gen(False)
+        self.on_paused(False)
+        self.on_fog(False)
+        self.on_star_power(False, 0.0, 0)
+        self.on_venue_size(VenueSizeByte.NO_VENUE)
+        self.on_song_section(SongSectionByte.NONE)
+        self.on_camera_cut(0, 0)
+        self.stuck_inputs = []
+        self.last_beat = BeatByte.OFF
+        self.beat_phase = 0.0
+        self.bar_beat = 0
+        self.bpm = 0.0
+        self.strobe_rate = 0.0
+
     def on_scene(self, scene: int):
         self.scene = scene
 
@@ -570,10 +588,10 @@ class StatusServer:
         self.wled_power = wled_power
         self.settings = settings
         self.capture = capture
-        # Called when YARG starts sending while a test pattern runs. Wired to
-        # YARGProtocol.release_latched_state, which clears the engine and the
-        # protocol's change detectors together before the first packet lands.
+        # Legacy takeover callbacks fire only when YARG takes control. A bound
+        # receiver also needs to rearm its inputs on Stop, timeout and launch.
         self.on_yarg_takeover = on_yarg_takeover
+        self.on_test_boundary = None
         self._owns_strobe = False
         self._clock = clock
         self._test_deadline = 0.0
@@ -646,19 +664,13 @@ class StatusServer:
             if self._beat_task is task:
                 self._end_test(reason)
 
-    def _reset_check(self):
-        # Reset receiver change gates even on manual stop or completion. The
-        # next sender can repeat every byte it sent before this check.
-        if self.on_yarg_takeover is not None:
-            self.on_yarg_takeover()
-        self.engine.reset_for_beat_check()
-        self.tracker.on_cue(CueByte.NO_CUE)
-        self.tracker.on_paused(False)
-        self.tracker.on_fog(False)
-        self.tracker.on_star_power(False, 0.0, 0)
-        self.tracker.on_venue_size(VenueSizeByte.NO_VENUE)
-        self.tracker.on_song_section(SongSectionByte.NONE)
-        self.tracker.on_camera_cut(0, 0)
+    def _reset_test(self):
+        # Synchronous with datagram dispatch. Rearm even on manual Stop, since
+        # the next sender can repeat every byte it sent before this test.
+        if self.on_test_boundary is not None:
+            self.on_test_boundary()
+        self.engine.reset_for_test()
+        self.tracker.reset_test_inputs()
 
     def _check_cancelled(self, task):
         # Cancellation before the first event-loop turn skips the coroutine's
@@ -673,7 +685,7 @@ class StatusServer:
         if ((self.settings and self.settings.effect_enabled("calibration"))
                 or (render and render.calibrating)):
             return 409, "End the calibration flash first"
-        self._reset_check()
+        self._reset_test()
         self.tracker.test_active = True
         self.tracker.test_pattern = "beat_check"
         self.tracker.test_ended = ""
@@ -724,7 +736,12 @@ class StatusServer:
         elif self._owns_strobe:
             self._owns_strobe = False
             # A returning strobe can equal the last byte from the old stream.
-            self.on_yarg_takeover()
+            if self.on_test_boundary is not None:
+                self.on_test_boundary()
+            if self.on_yarg_takeover is not None:
+                self.on_yarg_takeover()
+            else:
+                self.engine.on_strobe(StrobeSpeed.OFF)
 
     def _end_test(self, reason: str = ""):
         """Leave test mode. `reason` is "" for an operator stop.
@@ -744,18 +761,10 @@ class StatusServer:
         self.tracker.test_pattern = ""
         self.tracker.test_ended = reason
         self._owns_strobe = False
-        if self.tracker.beat_check is not None:
-            self.tracker.beat_check = None
-            self._reset_check()
-        elif reason == "yarg" and self.on_yarg_takeover is not None:
-            # YARG's cue may already be in the engine, with the protocol's
-            # change detector holding the same byte. Clearing the engine alone
-            # would leave the strip dark until YARG's cue next changed.
+        self.tracker.beat_check = None
+        self._reset_test()
+        if reason == "yarg" and self.on_yarg_takeover is not None:
             self.on_yarg_takeover()
-        else:
-            self.engine.on_cue(CueByte.NO_CUE)
-            self.engine.on_strobe(StrobeSpeed.OFF)
-            self.tracker.on_cue(CueByte.NO_CUE)
         if reason:
             log.info("Test pattern ended: %s", {
                 "yarg": "YARG started sending",
@@ -777,16 +786,18 @@ class StatusServer:
             return self._start_beat_check()
         try:
             bpm = float(body.get("bpm", 120))
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             return 400, "Invalid BPM value"
         if not math.isfinite(bpm) or not 30.0 <= bpm <= 400.0:
             return 400, "BPM must be between 30 and 400"
 
         if action == "pattern":
             pattern = body.get("pattern", "")
-            if pattern not in TEST_PATTERNS:
+            if not isinstance(pattern, str) or pattern not in TEST_PATTERNS:
                 return 400, f"Unknown pattern: {pattern}"
             cue_byte = TEST_PATTERNS[pattern]
+            if not self.tracker.test_active:
+                self._reset_test()
             self.engine.bpm = bpm
             self.engine.on_cue(cue_byte)
             self.engine.on_strobe(StrobeSpeed.OFF)

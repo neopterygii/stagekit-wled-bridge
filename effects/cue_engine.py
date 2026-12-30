@@ -9,6 +9,7 @@ effects for a modern LED strip look.
 """
 
 import math
+import threading
 import time
 
 from protocol.yarg_packet import (
@@ -518,6 +519,8 @@ class CueEngine:
         # time.monotonic. The `now=None` parameters on the on_*/get_* methods
         # still override per call; they fall back to this clock.
         self._clock = clock
+        self.session = 0
+        self.session_lock = threading.Lock()
 
         # Current zone bitmasks [red, green, blue, yellow]
         self.zones = [NONE, NONE, NONE, NONE]
@@ -681,16 +684,20 @@ class CueEngine:
         # static cues keep the cell model. Rebuilt (atomic rebind) each tick.
         self.motion_sources: list[tuple[int, float, float]] = []
 
-    def reset_for_beat_check(self):
+    def reset_for_test(self):
         """Replace song and test transients together, retaining live render settings."""
         fresh = CueEngine(clock=self._clock)
-        fresh._blur_base = self._blur_base
-        fresh._venue_intensity = self._venue_intensity
-        fresh._venue_patterns_enabled = self._venue_patterns_enabled
-        fresh._section_intensity = self._section_intensity
         fresh._cue_change_at = self._clock()
-        # Publish fully initialized state without clearing fields under tick().
-        vars(self).update(vars(fresh))
+        # Keep the same lock across sessions. A tick already in progress must
+        # finish writing its motion and consuming flags before we publish.
+        fresh.session_lock = self.session_lock
+        with self.session_lock:
+            fresh._blur_base = self._blur_base
+            fresh._venue_intensity = self._venue_intensity
+            fresh._venue_patterns_enabled = self._venue_patterns_enabled
+            fresh._section_intensity = self._section_intensity
+            fresh.session = self.session + 1
+            vars(self).update(vars(fresh))
 
     def strobe_hz(self) -> float:
         """Effective strobe rate in Hz (tempo-locked per YALCY StrobeDmxFromBpm).
@@ -725,6 +732,7 @@ class CueEngine:
         # While paused, animation clocks freeze at the pause instant.
         now = self._paused_at if self.paused else self._clock()
         fx = dict(self.effects)
+        fx["session"] = self.session
         fx["bpm"] = self.bpm
         # Venue-size density knob: rescale the cue's sparkle field. The
         # authored deviation (_venue_sparkle_base) is leaned toward 1.0 by the

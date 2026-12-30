@@ -208,6 +208,35 @@ def test_an_error_from_a_handler_keeps_its_status_and_message():
     assert json.loads(body) == {"status": "error", "message": "busy"}
 
 
+def test_http_pattern_stop_rearms_identical_song_packet():
+    async def go(server, port):
+        protocol = YARGProtocol(server.engine, server.tracker, PowerStub())
+        protocol.bind_test_controls(server)
+        packet = build_packet(cue=CueByte.VERSE, strobe=StrobeSpeed.SLOW)
+
+        async def post(**body):
+            status, _, reply = await _request(port, "POST", "/api/test", body)
+            assert json.loads(reply)["status"] == ("ok" if status == 200 else "error")
+            return status
+
+        protocol.datagram_received(packet, ())
+        server.tracker._last_packet_time = 0
+        assert await post(action="pattern", pattern=[]) == 400
+        assert await post(action="pattern", pattern="sweep", bpm=500) == 400
+        assert server.engine.session == 0 and server.tracker.current_cue == CueByte.VERSE
+        assert await post(action="pattern", pattern="sweep") == 200
+        assert await post(action="beat_check") == 409
+        assert server.engine.session == 1
+        assert await post(action="stop") == 200
+        assert await post(action="stop") == 200
+        protocol.datagram_received(packet, ())
+        assert server.engine.session == 2
+        assert server.engine.get_effects()["cue"] == server.tracker.current_cue == CueByte.VERSE
+        assert server.engine.strobe_byte == StrobeSpeed.SLOW
+
+    _serve(go, engine=CueEngine())
+
+
 @pytest.mark.parametrize("start_test", [False, True])
 def test_delayed_and_duplicate_http_stop_leave_sender_in_control(start_test):
     packet = build_packet(cue=CueByte.CHORUS, strobe=StrobeSpeed.SLOW)
