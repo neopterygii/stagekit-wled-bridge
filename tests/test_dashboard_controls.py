@@ -5,7 +5,9 @@ import json
 
 import pytest
 
-from test_dashboard_js import idle_snapshot, live_snapshot, needs_node, off_snapshot, push, scenario
+from test_dashboard_js import (
+    band_ready, band_running, idle_snapshot, live_snapshot, needs_node, off_snapshot, push, scenario,
+)
 
 pytestmark = needs_node
 OK = {"body": {"status": "ok", "message": "Updated"}}
@@ -153,6 +155,125 @@ def running():
     snap.update(test_active=True, test_pattern="verse", bpm=325)
     snap["game_state"].update(state="test")
     return snap
+
+
+def test_missing_check_progress_still_locks_controls_and_allows_stop(tmp_path):
+    states = scenario(tmp_path, [
+        {"hash": "#check"}, push(band_running(), "active"), event("start-test"),
+        event("strobe-off"), event("stop-here", save="sent"),
+    ], routes={TEST: OK["body"]})
+    active = states["active"]["elements"]
+    assert active["start-test"]["disabled"]
+    assert active["strobe-off"]["disabled"]
+    assert not active["stop-here"]["hidden"] and not active["stop-here"]["disabled"]
+    assert "Band check" in active["active-test"]["text"]
+    assert posts(states["sent"]) == [(TEST, {"action": "stop"})]
+
+
+def test_band_layout_confirm_and_retry_only_the_toggle(tmp_path):
+    ready = band_ready()
+    changed = band_ready()
+    changed["settings"]["effects"]["band_layout"] = True
+    field = "effect-band_layout"
+    states = scenario(tmp_path, [
+        {"hash": "#look"}, push(ready), event(field, "focus"), event(field, "change", checked=True),
+        push(ready, "lost"), event(field + "-retry"), push(ready, "old"),
+        push(changed, "current"), {"hash": "#check"}, {"hash": "#look", "save": "back"},
+    ], responses={SET: [{"reject": "offline"}, OK]})
+    assert "Reply lost" in status(states["lost"], field)
+    assert "Current Off" in status(states["old"], field)
+    assert "Applied" in status(states["current"], field)
+    assert states["current"]["focus"] == field
+    assert states["current"]["elements"][field]["checked"]
+    assert posts(states["back"]) == [(SET, {"effects": {"band_layout": True}})] * 2
+
+
+@pytest.mark.parametrize("action", ["band_check", "beat_check"])
+def test_pending_checks_lock_each_other_until_status(tmp_path, action):
+    ready = band_ready()
+    active = dict(band_running(), test_pattern=action)
+    states = scenario(tmp_path, [
+        {"hash": "#check"}, push(ready), event("start-" + action.replace("_", "-"), save="posting"),
+        event("start-band-check"), event("start-beat-check"), event("start-test"), event("strobe-off"),
+        {"advance": 100, "save": "accepted"}, push(active, "active"),
+        event("start-band-check"), event("start-beat-check"), event("stop", save="sent"),
+    ], responses={TEST: [dict(OK, delay=100), OK]})
+    for step in ("posting", "accepted", "active"):
+        view = states[step]["elements"]
+        for key in ("start-band-check", "start-beat-check", "pattern", "test-bpm", "start-test",
+                    "strobe-off", "strobe-fast", "start-flash"):
+            assert view[key]["disabled"]
+        assert view["band-check-reason"]["text"]
+    assert not states["active"]["elements"]["stop"]["disabled"]
+    assert posts(states["sent"]) == [(TEST, {"action": action}), (TEST, {"action": "stop"})]
+
+
+@pytest.mark.parametrize(("reply", "error"), [
+    ({"status": 409, "body": {"message": "Busy"}}, "conflict"),
+    ({"reject": "offline"}, "Reply lost"),
+])
+def test_band_check_uncertain_reply_never_replays(tmp_path, reply, error):
+    ready = band_ready()
+    states = scenario(tmp_path, [
+        push(ready), event("start-band-check", save="failed"), push(band_running(), "other"),
+        {"hash": "#look"}, {"hash": "#check"}, push(ready, "stopped"),
+    ], responses={TEST: [reply]})
+    assert error in status(states["failed"], "pattern")
+    assert states["other"]["elements"]["start-band-check"]["disabled"]
+    assert states["stopped"]["elements"]["test-note"]["text"] == "Test stopped"
+    assert posts(states["stopped"]) == [(TEST, {"action": "band_check"})]
+
+
+def test_band_check_rerun_preserves_next_pattern_and_tempo(tmp_path):
+    ready = band_ready()
+    active = band_running()
+    done = dict(ready, test_ended="band_complete")
+    states = scenario(tmp_path, [
+        {"hash": "#check"}, push(ready), edit("sweep", "pattern"), edit(137, "test-bpm"),
+        event("start-band-check", "focus"), event("start-band-check"), push(active, "running"),
+        push(done, "end"), event("start-band-check", "focus"), event("start-band-check"),
+        push(active), event("stop-here"),
+        push(ready, "stopped"), event("start-test", save="sent"),
+    ], routes={TEST: OK["body"]})
+    assert states["running"]["focus"] == "stop-here"
+    for name, note in (("end", "Band check complete"), ("stopped", "Test stopped")):
+        assert states[name]["focus"] == "test-note"
+        view = states[name]["elements"]
+        assert view["test-note"]["text"] == note
+        assert view["pattern"]["value"] == "sweep" and view["test-bpm"]["value"] == "137"
+    assert posts(states["sent"]) == [(TEST, {"action": "band_check"})] * 2 + [
+        (TEST, {"action": "stop"}), (TEST, {"action": "pattern", "pattern": "sweep", "bpm": 137})]
+
+
+def test_band_check_in_another_tab_preserves_a_tempo_drag_without_sending_it(tmp_path):
+    tempo = "test-bpm"
+    states = scenario(tmp_path, [
+        {"hash": "#check"}, push(band_ready()), event(tempo, "pointerdown"),
+        event(tempo, "input", value=164), push(band_running()), event(tempo, "pointerup"),
+        push(band_ready(), "idle"), event("start-test", save="sent"),
+    ], routes={TEST: OK["body"]})
+    assert states["idle"]["elements"][tempo]["value"] == "164"
+    assert posts(states["sent"]) == [(TEST, {"action": "pattern", "pattern": "default", "bpm": 164})]
+
+
+def test_band_check_names_blockers(tmp_path):
+    ready = band_ready()
+    flash, failed, partial = band_ready(), band_ready(), band_ready()
+    flash["settings"]["effects"]["calibration"] = True
+    failed["render"]["alive"] = False
+    del partial["strobe_hz"]
+    steps = []
+    for snap, name in [(dict(live_snapshot(), band_check_supported=True), "YARG"),
+                       (flash, "flash"), (dict(ready, strobe_hz=2), "strobe"),
+                       (dict(running(), band_check_supported=True), "test"),
+                       (failed, "Output unavailable"), (partial, "complete")]:
+        steps += [push(snap, name), event("start-band-check")]
+    states = scenario(tmp_path, [*steps, {"save": "blocked"}])
+    for name, state in states.items():
+        if name != "blocked":
+            assert state["elements"]["start-band-check"]["disabled"]
+            assert name in state["elements"]["band-check-reason"]["text"]
+    assert not posts(states["blocked"])
 
 
 def test_controls_dispatch_and_end_reason(tmp_path):

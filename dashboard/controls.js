@@ -97,6 +97,7 @@ const edits = (() => {
     }
     draw(field);
     if (error && job.stop) desk.message('Could not confirm · ' + job.name + '. Retry in Check.');
+    if (error && job.shortCheck && desk.model.writable) desk.paint();
   }
 
   function release(job) {
@@ -137,7 +138,7 @@ const edits = (() => {
       clearTimeout(job.timer);
       job.accepted = true;
       // A short check can end between snapshots, even before the POST reply.
-      if (field.path || job.body.action === 'beat_check') {
+      if (field.path || job.shortCheck) {
         job.timer = setTimeout(() => {
           if (active()) finish(job, 'Status did not match within 3 s.');
         }, 3000);

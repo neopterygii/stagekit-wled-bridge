@@ -5,7 +5,7 @@ const brightnessEdit = numberControl('brightness', 'Brightness', 'brightness', {
 for (const [id, title, key] of [
   ['strictness','Palette strictness','palette_strictness'],
   ['venue','Venue sparkle','venue_intensity'],
-  ['section','Section bias','section_intensity'],
+  ['section-bias','Section bias','section_intensity'],
 ]) numberControl(id, title, key, {percent:true, max:100});
 numberControl('blur','Blur amount','blur_amount', {percent:true, max:100,
   guard: m => m.data.settings?.effects?.blur === true});
@@ -49,6 +49,19 @@ function buildPalettes(s) {
 }
 
 const effectFields = new Map();
+const bandParts = {drums:'Drums', guitar:'Guitar', bass:'Bass', keys:'Keys', vocals:'Vocals'};
+
+function bandOrder(s) {
+  if (s.direction !== 'normal' && s.direction !== 'reverse') return '';
+  if (s.effects?.mirror === true) {
+    return 'Mirror is on. Both ends combine Drums and Vocals. Guitar and Keys also overlap.';
+  }
+  if (s.effects?.mirror !== false) return '';
+  const order = Object.values(bandParts);
+  if (s.direction === 'reverse') order.reverse();
+  return order.join(' · ');
+}
+
 function buildEffects(s) {
   const registry = s?.effect_toggles || {};
   for (const [key, meta] of Object.entries(registry)) {
@@ -71,10 +84,16 @@ function buildEffects(s) {
       };
       slot.classList.add('switch-row');
       controlElement(slot, 'small', id+'-help');
-      field.input.setAttribute('aria-describedby',id+'-help');
+      if (key === 'band_layout') {
+        controlElement(slot, 'small', id+'-order').className = 'accent';
+        field.input.setAttribute('aria-describedby',id+'-help '+id+'-order');
+      } else field.input.setAttribute('aria-describedby',id+'-help');
       effectFields.set(key, field);
     }
     put(id+'-label', meta.label);
-    put(id+'-help', typeof meta.description === 'string' ? meta.description : '');
+    if (key === 'band_layout') {
+      put(id+'-help','Group chart accents with their camera positions. Pitch travels inside Vocals. Try Band check in Check.');
+      put(id+'-order',bandOrder(s));
+    } else put(id+'-help', typeof meta.description === 'string' ? meta.description : '');
   }
 }
