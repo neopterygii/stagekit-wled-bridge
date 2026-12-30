@@ -12,8 +12,8 @@ carry the version of the *next* release, so the commit is what identifies one.
 
 Not tagged yet. Everything below is on `main` and in the `:latest` image.
 
-This release is mostly hardening: nothing here changes how a song looks
-unless you move the new Output Delay slider. It covers the changes merged on
+This release is mostly hardening. One thing changes how a song looks without
+touching a setting: fast and slow blackouts now go fully dark. It covers the changes merged on
 2026-11-16, on top of the image that reported `v1.1.0 · b733c27`.
 
 ### New
@@ -50,6 +50,13 @@ unless you move the new Output Delay slider. It covers the changes merged on
 
 ### Changed behaviour you may notice
 
+- **Blackouts go fully dark.** When a song calls a fast or slow blackout, the
+  strip goes black even while someone is singing. Before, held vocals, bonus
+  flashes and a paused sweep shone through. A bonus during a blackout is not
+  shown later. The spotlight blackout keeps its three lights.
+- **Test patterns start clean.** A test no longer inherits the last song's
+  pause, voice, fog, tints or venue size, so a pattern can look a little
+  different from before when it follows a song.
 - **Test patterns stop on their own.** A pattern started from the dashboard
   ends after 10 minutes, or the moment YARG starts sending. While YARG is
   connected the test controls are refused with HTTP 409 and the dashboard says
@@ -71,6 +78,8 @@ unless you move the new Output Delay slider. It covers the changes merged on
 
 - **A late Stop no longer blanks the strip.** Stopping when no test was running
   could leave it dark mid-song until the next cue change.
+- **The strip no longer stays dark after a test.** If a song came back on the
+  same cue it had before the test, the strip stayed black until the cue changed.
 - **Practice mode no longer raises a false "scene id 5" alert.**
 - **A stuck one-shot input can no longer pin an overlay on.** Beat, keyframe
   and bonus-effect inputs that stay set for eight consecutive packets are
