@@ -6,8 +6,8 @@ button,a,select,input{font:inherit;color:inherit;accent-color:var(--lime);cursor
 button,select,a{display:inline-flex;justify-content:center;align-items:center;gap:9px;min-height:44px;border-radius:8px;background:var(--lift);border:1px solid var(--edge);padding:9px 16px;text-decoration:none;font-weight:600}
 button:disabled,input:disabled,select:disabled{cursor:default;color:var(--dim);border-color:var(--line);background:var(--panel)}
 button:not(:disabled):hover,select:hover,a:hover{border-color:var(--lime);color:var(--lime)}
-button.primary{background:var(--lime);color:var(--bg);border-color:transparent}
-button.primary:hover{color:#000;background:#e5ffad}
+button.primary:not(:disabled){background:var(--lime);color:var(--bg);border-color:transparent}
+button.primary:not(:disabled):hover{color:#000;background:#e5ffad}
 :focus-visible{outline:3px solid var(--lime);outline-offset:3px}
 h1,h2,h3,p,dl,dd,figure{margin:0}
 h1,h2,h3,dd,p,b,span,strong,button,a{overflow-wrap:anywhere}
@@ -30,6 +30,7 @@ main{padding-block:32px 16px}.lead{gap:24px;margin-bottom:28px}
 .quick .inline:first-child{flex:1 1 10em}.quick .inline:first-child b{overflow-wrap:anywhere}
 .output b{font-variant-numeric:tabular-nums}
 #cue{display:inline-block}
+#beat-check{margin-bottom:24px}
 #visuals:disabled{color:var(--dim);background:none}.copy{margin-top:10px;color:var(--dim)}
 .output{display:grid;gap:6px;padding:4px 0 4px 26px;border-left:1px solid var(--line)}
 .output b{font-size:1.38rem;letter-spacing:-.03em}

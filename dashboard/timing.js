@@ -280,7 +280,7 @@ const timing = (() => {
       if (right <= e.ms) continue;
       const width = pct(right)-pct(e.ms);
       if (e.kind === 'gap') {
-        place(segments,pct(e.ms),'missing','Gap',width);
+        place(segments,pct(e.ms),'missing',width < 10 ? '' : 'Gap',width);
         for (const lane of Object.values(lanes)) place(lane,pct(e.ms),'missing','',width);
         continue;
       }
