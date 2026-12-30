@@ -14,6 +14,7 @@ Translates all Stage Kit cues (Warm Auto, Cool Auto, Frenzy, Sweep, Big Rock End
 - **Beat oscillator** — continuous beat clock that coasts through dropped beat pulses, phase-locked chase motion (PLL with free-run fallback), and beat-locked gradient scroll
 - **Instrument and vocal reactivity** — per-instrument note-hold accents in each instrument's slice of the strip, and a colour-by-pitch vocal ribbon for lead plus three harmonies
 - **Performer and camera awareness** — spotlight/singalong bias toward the featured players, and camera-cut subject region/hue bias with a directed-cut accent
+- **Band layout** (off by default) — line up note accents, performer highlights and vocal pitch with camera positions. In Normal direction the order is Drums, Guitar, Bass, Keys, Vocals. Lead and harmonies share the last fifth.
 - **Star power** — charging tint that builds with the meter, then a surge-and-shimmer overlay while overdrive is active
 - **Venue and section awareness** — tempo-locked strobe (BPM × note division), venue-size pattern density, and song-section palette/energy bias
 - **Post-processing and fog** — venue colour grades applied as a global palette modifier, plus a blur/mirror chain that lifts toward a blur-glow floor while the haze is up

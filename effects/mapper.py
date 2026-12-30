@@ -178,6 +178,19 @@ SECTION_BIAS_STRENGTH = 0.12   # max blend toward the section hue at full gain
 # channel table, hues, and bias maths stay put.
 CAMERA_CHANNEL_ORDER = ("drums", "guitar", "bass", "keys", "vocals")
 
+# Chart order is independent of camera order. Vocals have no note-hold input.
+NOTE_CAMERA_INDICES = tuple(CAMERA_CHANNEL_ORDER.index(name)
+                            for name in ("guitar", "bass", "drums", "keys"))
+VOCAL_CAMERA_INDEX = CAMERA_CHANNEL_ORDER.index("vocals")
+VOCAL_BAND_HALFWIDTH = max(1, round(VOCAL_HALFWIDTH / len(CAMERA_CHANNEL_ORDER)))
+PERFORMER_CHANNELS = {
+    Performer.DRUMS: "drums",
+    Performer.GUITAR: "guitar",
+    Performer.BASS: "bass",
+    Performer.KEYBOARD: "keys",
+    Performer.VOCALS: "vocals",
+}
+
 # Per-channel hues reuse the Performer palette so the two features read the same.
 CAMERA_CHANNEL_COLORS = {
     "drums":  PERFORMER_COLORS[Performer.DRUMS],
@@ -680,6 +693,7 @@ class LEDMapper:
         # Performer highlight (Phase 4): union of spotlight+singalong bitmasks.
         # Biases lit pixels toward the highlighted performers' colours.
         performers = effects.get("performers", 0)
+        band_layout = effects.get("band_layout", False)
 
         # Post-processing grade (Phase 4): venue film grade byte. Only the
         # colour grades in POST_GRADES do anything; others pass through.
@@ -1131,10 +1145,8 @@ class LEDMapper:
             self._bonus_layer.active = True
 
         # ── Effect: Note-hold accents (Phase 4) ──────────────────
-        # Paint each instrument's decaying hit as a whitening accent across its
-        # two-cell slice of the strip (guitar|bass|drums|keys, left→right). The
-        # four regions tile the whole mapped strip, so every pixel's coverage is
-        # (re)written each frame — 0 where that instrument is silent. Convex MIX
+        # Whiten each instrument's two-cell slice or its camera region. Rewrite
+        # every pixel's coverage each frame, including silent parts. Convex MIX
         # (below) screen-combines it with the other accents instead of clipping.
         #
         # Lit-pixels only: coverage is applied where the scene is already lit,
@@ -1142,14 +1154,23 @@ class LEDMapper:
         # blackout (matches sparkle; the other Phase-4 grades are lit-only too).
         if note_accents is not None:
             nalpha = self._note_layer.alpha
-            region = NOTE_CELLS_PER_INSTRUMENT * CELL_SIZE
+            if band_layout:
+                # A live switch from quarters can leave Keys coverage in Vocals.
+                start, end = self._camera_region(VOCAL_CAMERA_INDEX)
+                for i in range(start, end):
+                    nalpha[i] = 0.0
+            else:
+                region = NOTE_CELLS_PER_INSTRUMENT * CELL_SIZE
             any_on = False
             for inst in range(4):
                 a = NOTE_ACCENT_MAX * note_accents[inst]
-                start = inst * region
-                end = start + region
-                if end > MAPPED_REGION:
-                    end = MAPPED_REGION
+                if band_layout:
+                    start, end = self._camera_region(NOTE_CAMERA_INDICES[inst])
+                else:
+                    start = inst * region
+                    end = start + region
+                    if end > MAPPED_REGION:
+                        end = MAPPED_REGION
                 if a > 0.0:
                     any_on = True
                     for i in range(start, end):
@@ -1243,7 +1264,13 @@ class LEDMapper:
                     vbuf[k] = 0
                 for i in range(MAPPED_REGION):
                     valpha[i] = 0.0
-                half = VOCAL_HALFWIDTH
+                if band_layout:
+                    start, end = self._camera_region(VOCAL_CAMERA_INDEX)
+                    last = end - 1
+                    half = VOCAL_BAND_HALFWIDTH
+                else:
+                    start, last = 0, MAPPED_REGION - 1
+                    half = VOCAL_HALFWIDTH
                 inv_half = 1.0 / half
                 span = VOCAL_MIDI_HI - VOCAL_MIDI_LO
                 for pitch in vocal_notes:
@@ -1254,7 +1281,7 @@ class LEDMapper:
                         pos01 = 0.0
                     elif pos01 > 1.0:
                         pos01 = 1.0
-                    center = pos01 * (MAPPED_REGION - 1)
+                    center = start + pos01 * (last - start)
                     # Hue from pitch class (note within the octave). Under
                     # strictness the ring is indexed by the same pitch class
                     # rather than by the chroma ramp's hue — the ribbon's
@@ -1267,10 +1294,10 @@ class LEDMapper:
                         cr, cg, cb = remap_at((cr, cg, cb), ring, pc, strict)
                     lo = int(math.ceil(center - half))
                     hi = int(math.floor(center + half))
-                    if lo < 0:
-                        lo = 0
-                    if hi > MAPPED_REGION - 1:
-                        hi = MAPPED_REGION - 1
+                    if lo < start:
+                        lo = start
+                    if hi > last:
+                        hi = last
                     for px in range(lo, hi + 1):
                         d = px - center
                         if d < 0.0:
@@ -1288,10 +1315,27 @@ class LEDMapper:
                 Compositor.composite(buf, (vlayer,))
 
         # ── Effect: Performer highlight bias (Phase 4) ───────────
-        # Lean the lit pixels toward the highlighted performers' average hue.
+        # Lean lit pixels toward each featured part locally or the average globally.
         # A gentle convex MIX on already-lit pixels only, so it tints the wash
         # without lifting a blackout or overshooting. Off when nobody's flagged.
-        if performers:
+        if performers and band_layout:
+            t = PERFORMER_BIAS_STRENGTH
+            inv_t = 1.0 - t
+            for bit, name in PERFORMER_CHANNELS.items():
+                if not performers & bit:
+                    continue
+                tr, tg, tb = PERFORMER_COLORS[bit]
+                if strict:
+                    tr, tg, tb = remap((tr, tg, tb), ring, strict)
+                tr_t, tg_t, tb_t = tr * t, tg * t, tb * t
+                lo, hi = self._camera_region(CAMERA_CHANNEL_ORDER.index(name))
+                for i in range(lo, hi):
+                    o = i * 3
+                    if buf[o] | buf[o + 1] | buf[o + 2]:
+                        buf[o]     = int(buf[o] * inv_t + tr_t)
+                        buf[o + 1] = int(buf[o + 1] * inv_t + tg_t)
+                        buf[o + 2] = int(buf[o + 2] * inv_t + tb_t)
+        elif performers:
             tr = tg = tb = 0
             count = 0
             for bit, (pr, pg, pb) in PERFORMER_COLORS.items():

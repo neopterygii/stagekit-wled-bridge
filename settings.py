@@ -323,6 +323,12 @@ EFFECT_TOGGLES = {
         "description": "Replace the stage look with a white flash on every beat, to set Output Delay against a real song. Turns itself off after 10 minutes.",
         "key": None, "off": None, "default": False, "persist": False,
     },
+    "band_layout": {
+        "label": "Band layout",
+        "description": "Group chart accents with their camera positions. "
+                       "Pitch travels inside Vocals. Try Band check in Check.",
+        "key": "band_layout", "off": False, "default": False,
+    },
 }
 
 # ── Idle look ──────────────────────────────────────────────────────

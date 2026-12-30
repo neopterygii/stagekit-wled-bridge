@@ -29,19 +29,20 @@ def _settings():
 # ── Registry / defaults ──────────────────────────────────────────
 
 def test_toggles_default_to_their_registry_default():
-    # Each toggle defaults on unless its row opts out with default:False
-    # (mirror — an opt-in symmetric look the suppress-only gate reads as "off").
+    # Each toggle defaults on unless its row opts out with default:False.
     s = _settings()
     assert s.effects == {tid: meta.get("default", True)
                          for tid, meta in EFFECT_TOGGLES.items()}
     assert s.effect_enabled("blur") is True
     assert s.effect_enabled("mirror") is False
+    assert s.effect_enabled("band_layout") is False
 
 
 def test_registry_covers_the_reactive_layers():
-    assert set(EFFECT_TOGGLES) == {
+    assert list(EFFECT_TOGGLES) == [
         "note_accents", "vocal_ribbon", "performer_bias", "post_processing",
-        "camera_cut", "venue_patterns", "blur", "mirror", "calibration"}
+        "camera_cut", "venue_patterns", "blur", "mirror", "calibration",
+        "band_layout"]
     # Every entry carries the UI + gating metadata the framework relies on.
     for meta in EFFECT_TOGGLES.values():
         assert {"label", "description", "key", "off"} <= set(meta)
@@ -51,7 +52,7 @@ def test_registry_covers_the_reactive_layers():
 
 def test_enabled_effects_pass_through_untouched():
     s = _settings()
-    # Enable every toggle (mirror defaults off) so only pass-through is tested.
+    # Enable every toggle so only pass-through is tested.
     for tid in EFFECT_TOGGLES:
         s.set_effect(tid, True)
     fx = {"note_accents": [0.5, 0.0, 0.0, 0.0], "vocal_notes": [60.0, 0, 0, 0],
@@ -108,6 +109,36 @@ def test_settings_api_rejects_non_boolean_effect_values():
 
 
 # ── Persistence + snapshot ───────────────────────────────────────
+
+def test_band_layout_defaults_off_without_rewriting_old_settings(tmp_path):
+    path = tmp_path / "settings.json"
+    old = b'{"effects":{"mirror":true,"note_accents":false}}'
+    path.write_bytes(old)
+    s = BridgeSettings(path=str(path))
+    assert s.effect_enabled("mirror")
+    assert not s.effect_enabled("note_accents")
+    assert s.apply_effect_toggles({"band_layout": True})["band_layout"] is False
+    assert path.read_bytes() == old
+
+
+def test_band_layout_api_persists_and_reports_switch(tmp_path):
+    from status_server import StatusServer, StatusTracker
+
+    path = str(tmp_path / "settings.json")
+    s = BridgeSettings(path=path)
+    server = StatusServer(StatusTracker(), settings=s)
+    assert s.snapshot()["effects"].get("band_layout") is False
+    for enabled in (True, False):
+        status, message = server._handle_settings_action({"effects": {"band_layout": enabled}})
+        assert status == 200, message
+        snap = BridgeSettings(path=path).snapshot()
+        assert snap["effects"]["band_layout"] is enabled
+        assert snap["effect_toggles"]["band_layout"] == {
+            "label": "Band layout",
+            "description": "Group chart accents with their camera positions. "
+                           "Pitch travels inside Vocals. Try Band check in Check.",
+        }
+
 
 def test_toggle_state_persists_across_reload():
     d = tempfile.mkdtemp()
