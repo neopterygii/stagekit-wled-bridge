@@ -1,80 +1,67 @@
 <section id="check" class="sub" hidden>
 <div class="row subhead"><a class="text" href="#stage"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Back to Stage</a><small id="check-summary" class="crumb"></small></div>
-<h1 id="check-heading" tabindex="-1">Check</h1><fieldset disabled id="remote">
-<div class="mainGrid"><div class="panel">
-<h3 style="margin:1rem 0 0.5rem">Test Patterns</h3>
-<div class="test-panel">
-  <div class="section-label">Cues</div>
-  <div class="btn-grid" id="cue-btns">
-    <button class="test-btn" data-pattern="default">Default</button>
-    <button class="test-btn" data-pattern="verse">Verse</button>
-    <button class="test-btn" data-pattern="chorus">Chorus</button>
-    <button class="test-btn" data-pattern="intro">Intro</button>
-    <button class="test-btn" data-pattern="warm_automatic">Warm Auto</button>
-    <button class="test-btn" data-pattern="warm_manual">Warm Manual</button>
-    <button class="test-btn" data-pattern="cool_automatic">Cool Auto</button>
-    <button class="test-btn" data-pattern="cool_manual">Cool Manual</button>
-    <button class="test-btn" data-pattern="big_rock_ending">Big Rock Ending</button>
-    <button class="test-btn" data-pattern="frenzy">Frenzy</button>
-    <button class="test-btn" data-pattern="searchlights">Searchlights</button>
-    <button class="test-btn" data-pattern="sweep">Sweep</button>
-    <button class="test-btn" data-pattern="harmony">Harmony</button>
-    <button class="test-btn" data-pattern="dischord">Dischord</button>
-    <button class="test-btn" data-pattern="stomp">Stomp</button>
-    <button class="test-btn" data-pattern="flare_slow">Flare Slow</button>
-    <button class="test-btn" data-pattern="flare_fast">Flare Fast</button>
-    <button class="test-btn" data-pattern="silhouettes">Silhouettes</button>
-    <button class="test-btn" data-pattern="silhouettes_spotlight">Silhouettes Spot</button>
-    <button class="test-btn" data-pattern="menu">Menu</button>
-    <button class="test-btn" data-pattern="score">Score</button>
+<h1 id="check-heading" tabindex="-1">Check</h1>
+<p id="check-state" class="amber"></p>
+<fieldset id="remote" disabled>
+<div class="mainGrid">
+<div>
+<section class="panel">
+  <h2>Test patterns</h2>
+  <p id="test-reason"></p>
+  <p id="active-test"></p>
+  <button id="stop-here" onclick="desk.actions.stopTest()" class="exit" hidden>Stop test</button>
+  <p id="test-note" tabindex="-1" role="status"></p>
+  <label for="pattern">Next pattern</label>
+  <select id="pattern"></select>
+  <div class="row"><label for="test-bpm">Test tempo</label><b id="tempo-value"></b></div>
+  <input id="test-bpm" type="range" min="60" max="240" step="1" value="120">
+  <div id="tempo-result"></div>
+  <p>A pattern can turn on the lights. Starting one resets strobe and restarts the 10-minute limit. Changing tempo keeps the same limit.</p>
+  <button class="primary" id="start-test">Start test</button>
+  <div id="pattern-result"></div>
+  <h3>Strobe</h3>
+  <p id="strobe-info"></p>
+  <div class="strobe-group">
+    <button id="strobe-off" class="exit">Strobe off</button>
+    <button id="strobe-slow">Slow</button><button id="strobe-medium">Medium</button>
+    <button id="strobe-fast">Fast</button><button id="strobe-fastest">Fastest</button>
   </div>
-
-  <div class="section-label" style="margin-top:0.75rem">Strobe</div>
-  <div class="btn-grid" id="strobe-btns">
-    <button class="test-btn strobe-btn" data-strobe="slow">Slow</button>
-    <button class="test-btn strobe-btn" data-strobe="medium">Medium</button>
-    <button class="test-btn strobe-btn" data-strobe="fast">Fast</button>
-    <button class="test-btn strobe-btn" data-strobe="fastest">Fastest</button>
-    <button class="test-btn strobe-btn" data-strobe="off">Strobe Off</button>
-  </div>
-
-  <div class="bpm-control">
-    <label>BPM</label>
-    <input type="range" id="test-bpm" min="60" max="240" value="120" step="1">
-    <span class="bpm-val" id="test-bpm-val">120</span>
-  </div>
-
-  <div class="btn-grid" style="margin-top:0.75rem">
-    <button class="test-btn stop" id="btn-stop" onclick="sendTest('stop')" style="display:none">&#9632; Stop Test</button>
-  </div>
-  <div id="test-note" style="display:none;margin-top:0.5rem;font-size:0.8rem;color:var(--red, #e5484d)"></div>
+  <div id="strobe-result"></div>
+</section>
+<section class="panel">
+  <h2>Alignment</h2>
+  <p>Fast cues snap and slow cues fade over 250 ms.</p>
+  <div id="cue-fade-field"></div>
+  <p>Delay moves output later. The default of 0 ms bypasses the buffer. The preview and pod cannot measure alignment with sound.</p>
+  <div id="output-delay-field"></div>
+  <h3>Calibration flash</h3>
+  <p>White flashes replace the show for 60 ms per counted beat at the current brightness. This normally ends after 10 minutes of rendering and clears on restart.</p>
+  <p id="flash-reason"></p>
+  <button id="start-flash">Start calibration flash</button>
+  <button class="exit" hidden id="end-here">End flash</button>
+  <p id="flash-note" tabindex="-1" role="status"></p>
+  <div id="flash-result"></div>
+</section>
 </div>
-
-</div><div>
-
-    <div class="panel"><div class="group-title">Timing &amp; output</div>
-    <div class="ctl" id="cue-fade-card"
-         title="How long a cue change is blended against the previous frame. This is the largest latency term in the pipeline — 250 ms was the old value and cost ~120 ms per cue change. Cues YARG names 'fast' (blackout/flare/strobe/frenzy) always snap, and the 'slow' ones always take 250 ms, whatever this is set to.">
-      <div class="ctl-head"><span class="label">Cue Fade</span><span class="ctl-val" id="cue-fade-ms">120 ms</span></div>
-      <input type="range" id="cue-fade-slider" min="0" max="250" value="120" step="5">
-    </div>
-    <div class="ctl" id="output-delay-card"
-         title="Holds every frame this long before it is sent, to line the strip up with the game's picture and sound. It can only make the light later. Leave it at 0 unless the strip is visibly early: turn on Calibration Flash under Effects, play a song, and raise this until the flash lands on the beat.">
-      <div class="ctl-head"><span class="label">Output Delay (ms)</span><span class="ctl-val" id="output-delay-ms">0 ms</span></div>
-      <input type="range" id="output-delay-slider" min="0" max="500" value="0" step="5">
-    </div>
-    <div class="ctl" id="fps-card">
-      <div class="ctl-head"><span class="label">Target FPS</span><span class="ctl-val" id="fps-val">40</span></div>
-      <div class="btn-grid" id="fps-btns"></div>
-    </div>
-    <div class="ctl" id="direction-card">
-      <div class="ctl-head"><span class="label">LED Direction</span><span class="ctl-val" id="direction-val">Normal</span></div>
-      <button class="test-btn" id="btn-direction" onclick="toggleDirection()" style="font-size:0.75rem">Reverse</button>
-    </div>
-  </div><div class="panel">      <div class="stage" id="power-card">
-        <div class="label">WLED</div>
-        <div class="stat-val"><span class="status-dot off" id="power-dot"></span><span id="power-state">Unknown</span></div>
-        <div class="stat-sub" id="power-timer"></div>
-        <div class="stat-sub" id="wifi-info"></div>
-        <button class="test-btn" id="btn-power" onclick="togglePower()" style="margin-top:0.5rem;font-size:0.75rem">Toggle</button>
-</div></div></div></div></fieldset></section>
+<div>
+<section class="panel">
+  <h2>Output</h2>
+  <div id="fps-field"></div>
+  <div id="direction-field"></div>
+</section>
+<section class="panel">
+  <h2>Power</h2>
+  <p id="power-state"></p><p id="power-timer"></p><p id="wifi-info"></p>
+  <p>On can enter the idle look. New input can restore output after Off.</p>
+  <div class="row"><button id="power-on">Power on</button><button id="power-off">Power off</button></div>
+  <div id="power-result"></div>
+</section>
+</div>
+</div>
+</fieldset>
+</section>
+<dialog id="confirm-action" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-body"></p>
+  <div class="row"><button id="cancel-action" autofocus>Cancel</button><button id="accept-action">Confirm</button></div>
+</dialog>

@@ -120,6 +120,15 @@ class El extends Target {
   removeAttribute(k) { delete this.attrs[k]; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  showModal() {
+    if (this.open) throw new Error('dialog already open');
+    this.open = true;
+  }
+  close() {
+    if (!this.open) throw new Error('dialog already closed');
+    this.open = false;
+    this.dispatchEvent({ type: 'close' });
+  }
   focus() {
     if (document.activeElement === this) return;
     document.activeElement.blur();
@@ -305,9 +314,13 @@ function dispatch(step) {
   if (!el) throw new Error('missing element: ' + step.id);
   if ('value' in step) el.value = String(step.value);
   if ('checked' in step) el.checked = step.checked;
+  if ('open' in step) el.open = step.open;
   if (step.event === 'focus') el.focus();
   else if (step.event === 'blur') el.blur();
-  else el.dispatchEvent({ type: step.event });
+  else if (step.key === 'Escape' && el.tagName === 'DIALOG' && el.open) {
+    el.dispatchEvent({ type: 'cancel' });
+    if (el.open) el.close();
+  } else el.dispatchEvent({ type: step.event, key: step.key });
 }
 
 async function scenario() {
