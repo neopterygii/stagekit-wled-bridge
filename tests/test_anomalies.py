@@ -1,6 +1,7 @@
 """anomalies.Detector, driven through synthetic 10 Hz timelines (the external watcher's view)."""
 
 import anomalies as pm
+import pytest
 
 BRIDGE_IP = "192.168.0.230"
 
@@ -93,6 +94,52 @@ def test_frozen_strip():
         det.bridge(t, s)
         evs += det.drain()
     assert "frozen_strip" in kinds(evs)
+
+
+def practice_state(**changes):
+    return {"schema_version": 1, "connected": True, "packet_age_ms": 100,
+            "scene": "Practice", "datagram_version": 5, "state": "playing",
+            "paused": False, **changes}
+
+
+def practice_events(scene_id=5, **changes):
+    det = pm.Detector(BRIDGE_IP)
+    events = []
+    for i in range(20):
+        t = i / 10
+        det.bridge(t, snap(t, scene="Unknown") | {"scene_id": scene_id} | changes)
+        events.extend(det.drain())
+    return events
+
+
+@pytest.mark.parametrize("state,paused", [("playing", False), ("paused", True), ("unknown", None)])
+def test_trusted_practice_keeps_legacy_episode_accounting(state, paused):
+    events = practice_events(game_state=practice_state(state=state, paused=paused))
+    assert "parser_garbage" not in kinds(events)
+    assert "song" not in kinds(events)
+
+
+@pytest.mark.parametrize("changes", [
+    {}, {"game_state": None}, {"game_state": {}},
+    {"game_state": practice_state(scene=None)},  # incomplete layout
+    {"game_state": practice_state(scene="Gameplay")},
+    {"game_state": practice_state(connected=False)},
+    {"game_state": practice_state(packet_age_ms=3000)},
+    {"game_state": practice_state(datagram_version=1)},
+    {"game_state": practice_state(datagram_version=2)},
+    {"game_state": practice_state(datagram_version=6)},
+    {"game_state": practice_state(schema_version=2)},
+    {"game_state": practice_state(), "scene_id": 6},
+])
+def test_untrusted_practice_or_unknown_scene_still_alerts(changes):
+    assert "parser_garbage" in kinds(practice_events(**changes), "ALERT")
+
+
+def test_practice_exempts_only_the_scene():
+    events = practice_events(game_state=practice_state(), cue="UNKNOWN(77)", stuck_inputs=["bonus"])
+    alert = next(e for e in events if e["kind"] == "parser_garbage")
+    assert "UNKNOWN(77)" in alert["msg"] and "bonus stuck on" in alert["msg"]
+    assert "scene id" not in alert["msg"]
 
 
 def test_parser_garbage_and_beat_stall():

@@ -223,14 +223,23 @@ Each zone bitmask bit controls one 12-LED cell. When multiple zones share a cell
 
 ## Status Page
 
-The built-in web dashboard at port 8080 puts what is happening at the top and
-what you can change below it.
+Open the bridge on port 8080. The four views share one status stream.
 
-**Status**
-
-- **Health** — the built-in anomaly detection (see below): "All clear", or what
-  is wrong right now (red border for ALERT, amber for WARN), today's counts, and
-  tonight's log with each event's evidence file
+- **Stage** shows the sender, cue, song details, output chain and recent activity.
+  The strip sample shows outgoing frames. The Stage Kit pod shows logical zones
+  with a short playback buffer. Hide visuals pauses both previews across views.
+  Select the brightness summary to jump to the dimmer.
+- **Look** changes live brightness, palette, palette strictness, blur, mirror,
+  accents and venue response. Open **Idle look** to set the input grace period
+  and the separate preset WLED runs between songs.
+- **Check** runs test patterns and controls alignment, output and power.
+  Set cue fade and output delay in milliseconds. Delay only makes the strip
+  later. The default of 0 ms bypasses the buffer. During play, calibration
+  replaces the show with white flashes on counted beats until you select
+  **End flash** or the renderer ends calibration. Set FPS and direction under
+  Output. Power Off requires confirmation and new input can restore power.
+- **Health** shows open anomalies, signal path, recent incidents and build
+  information. See [Versioning](#versioning) for build details.
   - A crashed render thread is replaced automatically (new thread, new
     mapper) after 1 s, then 2, 4, 8 and 16 s if the replacement dies too. The
     Output chain shows the restart count. After five replacements in a row
@@ -238,30 +247,12 @@ what you can change below it.
     status 1, so run the container with a restart policy
     (`restart: unless-stopped` in compose, `--restart unless-stopped` in the
     Unraid template's *Extra Parameters*); without one it stays stopped.
-- **Now** — YARG connection and current cue, with BPM, beat, song section,
-  strobe and star power beneath them
-- **Output chain** — packets/sec from YARG → render timing → DDP frames → WLED
-  mode (Live / Idle / Off, idle countdown, WiFi, manual toggle), one stage per
-  hop so a break shows where it is
-- **Live strip preview** — what the strip is actually showing. While the bridge
-  is not driving the strip the canvases go black and a caption names why; they
-  are a picture of the strip, not of the bridge's render buffer
-- **Stage Kit** — the cue engine's four masks drawn as the physical pod, with
-  the raw 4×8 zone bitmasks folded underneath
-- **Event log** — scrolling log of cue changes, beats, and strobe events (capped at 200 entries)
-- **Build identity** — a quiet line beside the title naming the version and the
-  commit the image was built from; hover for the build time and source. See
-  [Versioning](#versioning)
 
-**Controls**
-
-- **Look** — brightness, colour palette (with preview), palette strictness
-  (how tightly the reactivity layers follow the palette; 0% = their original
-  fixed colours), blur
-- **Timing & output** — cue fade, output delay (0–500 ms, to line the strip up with the game; see Calibration Flash under the effect toggles), target FPS, LED direction
-- **Venue response** — venue sparkle, section bias
-- **Effect layers**, **Idle look** (what the strip shows between songs) and
-  **Test patterns**
+**Applied** means a later bridge update showed your edit in memory. If a
+reply is lost or another tab changes the same field, compare the draft with
+**Current**. Choose **Retry** to resubmit that edit or **Use current** to
+discard it. Reconnecting requires a fresh status before controls unlock and
+leaves interrupted edits for review.
 
 ### Anomaly Detection
 
@@ -283,19 +274,67 @@ returns events after sequence number N. WARN items are heuristics; treat them as
 relays this feed with song titles and adds the checks the bridge can't make
 about itself (see `tools/RUNBOOK.md`).
 
+### Read-only game state
+
+Use `GET /api/game-state` to check the most recent YARG input. Replace the
+host and port placeholders with the bridge's status endpoint.
+
+```sh
+curl --fail --silent --show-error 'http://<host>:<STATUS_PORT>/api/game-state'
+```
+
+The bridge returns HTTP 200 and a JSON object even while waiting for a sender,
+after signal loss or if rendering has failed. Treat a failed read as unavailable
+and discard any previous song details. The same object appears as `game_state`
+in `GET /api/status` and each `/events` update. The status endpoint reports
+renderer health separately with HTTP 200 or 503.
+
+Check `in_song == true` to include paused songs. Use `state == "playing"` for
+actions that should stop during a pause. A replay can supply the packets.
+The bridge cannot identify a song or its exact start and end.
+
+The bridge trusts complete v1, v3, v4 and v5 layouts. A fresh packet with
+an unsupported version, missing fields or fewer star power entries than
+declared clears the previous song and gives `unknown`. Version 1 can identify
+Gameplay but lacks reliable pause information. Practice first appeared later.
+
+Schema 1 always includes these keys. A JSON `null` means unavailable.
+Readers should ignore additional fields.
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | Response format, currently 1. |
+| `state` | `test` takes priority during local tests, including sender handover. Otherwise `waiting` until the first accepted packet, then `signal_lost` at 3 seconds of silence. Fresh input gives `menu`, `score`, `calibration`, `playing`, `paused` or `unknown` when uncertain. |
+| `connected` | The last accepted packet is less than 3 seconds old, even during tests or when the layout is uncertain. |
+| `packet_age_ms`, `datagram_version` | Whole milliseconds since receipt and sender format version. Both start null and remain available after loss. |
+| `scene` | Menu, Score, Calibration, Gameplay or Practice when reliable. An uncertain pause can still leave a known scene. |
+| `in_song` | True for playing and paused, false for menu, score and calibration, otherwise null. |
+| `paused` | True when paused, false when playing, otherwise null. |
+| `cue` | Sender lighting cue with numeric `id` and enum `name`. Zero is DEFAULT. No cue (32) and unrecognized IDs give null. |
+| `section` | Latest Verse or Chorus tag, null for an empty or unknown section. |
+| `bpm` | Finite positive tempo from the packet, otherwise null. |
+| `performers` | `spotlight` and `singalong` bitmasks. Guitar 1, bass 2, drums 4, vocals 8, keyboard 16. Zero and unknown bits are preserved. |
+| `star_power` | From v4, `active` indicates any active meter, `active_count` counts them and `charge` is the fullest meter divided by 255, including inactive meters. An empty list gives false, 0 and 0. Earlier versions give null. |
+| `output_live` | The last render passed the DDP send gate and the renderer has no fatal error. A send error can still occur. |
+| `wled` | Cached controller `mode` (live, idle or off) and `reachable`, or null without a power manager. Mode is the bridge's belief. Reachability starts false. Neither field confirms pixel delivery. |
+
+Only `playing` and `paused` carry cue, section, BPM, performers and star power.
+Signal loss clears these fields immediately, even while the bridge holds the
+last cue for output. The full status snapshot reports that separately as `cue_held`.
+
 ### Test Controls
 
-The dashboard includes a **Test Patterns** panel for triggering cues directly from the browser:
+Open **Check** when YARG has stopped sending. A fresh sender locks test
+changes, including during menus and pauses.
 
-- Click any of the **21 cue buttons** to activate it with simulated beats and keyframes
-- Adjust **BPM** with the slider (60–240)
-- Toggle **strobe** at different speeds (Slow, Medium, Fast, Fastest)
-- **Stop Test** button appears only when a test pattern is running
-- WLED is automatically powered on when a test pattern is triggered
-- A pattern stops by itself after 10 minutes; choosing a pattern again restarts the 10 minutes
-- While YARG is sending, the test controls are refused (HTTP 409) and the panel says so. A pattern that is running when YARG starts sending stops within half a second and YARG's lighting takes over
-
-This is especially useful for verifying your WLED/LED setup without running YARG.
+1. Choose one of 21 patterns, set the test tempo (60–240 BPM) and select
+   **Start test**. This can wake the strip. A pattern runs for up to 10 minutes.
+   Starting another pattern restarts the limit and clears the strobe.
+2. Adjust the tempo during a test without restarting the limit. To add flashes,
+   choose Slow, Medium, Fast or Fastest and confirm. **Strobe off** ends the
+   flashes while the pattern keeps running.
+3. Use **Stop test** from any view. Returning YARG packets take over automatically.
+   Check the reported state after reconnecting if a request lost its reply.
 
 ## YARG Setup
 

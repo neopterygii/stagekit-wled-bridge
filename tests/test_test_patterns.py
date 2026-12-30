@@ -18,8 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import status_server  # noqa: E402
 from main import YARGProtocol  # noqa: E402
 from protocol.yarg_packet import CueByte, KeyframeByte, StrobeSpeed  # noqa: E402
+from replay.player import ReplayBridge  # noqa: E402
 from status_server import (TEST_PATTERN_MAX_S, TEST_PATTERNS, StatusServer,  # noqa: E402
                            StatusTracker)
+from test_sender import build_packet  # noqa: E402
 
 PATTERN = next(iter(TEST_PATTERNS))
 
@@ -119,6 +121,8 @@ def test_a_pattern_ends_itself_after_the_limit(monkeypatch):
         assert engine.cues[-1] == CueByte.NO_CUE
         assert engine.strobes[-1] == StrobeSpeed.OFF
         assert server._beat_task is None
+        assert server._handle_test_action({"action": "stop"}) == (200, "Stopped")
+        assert tracker.test_ended == "timeout"
 
         # The loop has really stopped: no more beats arrive.
         before = len(engine.beats)
@@ -210,6 +214,81 @@ def test_stop_is_allowed_while_yarg_is_connected():
     assert server._handle_test_action({"action": "stop"})[0] == 200
 
 
+def test_idle_stop_preserves_same_cue_and_lit_frame():
+    bridge = ReplayBridge()
+    server = StatusServer(bridge.tracker, engine=bridge.engine)
+    packet = build_packet(cue=CueByte.CHORUS)
+    bridge.feed(packet)
+    bridge.render_frame()
+    bridge.advance_to(bridge.now + 0.5)
+    before = bridge.render_frame()
+    assert any(before)
+    assert server._handle_test_action({"action": "stop"}) == (200, "Stopped")
+    for _ in range(10):
+        bridge.advance_to(bridge.now + 0.05)
+        bridge.feed(packet)
+        after = bridge.render_frame()
+    assert (bridge.tracker.current_cue, any(after)) == (CueByte.CHORUS, True)
+
+
+def test_standalone_strobe_stop_only_clears_local_strobe():
+    server, tracker, engine, _ = _server()
+    assert server._handle_test_action({"action": "strobe", "level": "fast"})[0] == 200
+    for _ in range(2):
+        assert server._handle_test_action({"action": "stop"}) == (200, "Stopped")
+    assert engine.strobes == [StrobeSpeed.FAST, StrobeSpeed.OFF]
+    assert engine.cues == []
+    assert not tracker.test_active
+
+
+def test_sender_reclaims_standalone_strobe_even_after_connection_expires():
+    server, tracker, engine, _ = _server()
+    protocol = YARGProtocol(engine, tracker, _Power())
+    protocol.bind_test_controls(server)
+    packet = build_packet(cue=CueByte.CHORUS, strobe=StrobeSpeed.SLOW)
+    protocol.datagram_received(packet, ())
+    tracker._last_packet_time = 0
+    server._handle_test_action({"action": "strobe", "level": "fast"})
+    protocol.datagram_received(packet, ())
+    tracker._last_packet_time = 0
+    server._handle_test_action({"action": "stop"})
+    assert engine.strobes[-1] == StrobeSpeed.SLOW
+    assert engine.cues[-1] == CueByte.CHORUS
+
+
+def test_first_valid_packet_takes_over_once_before_dispatch(monkeypatch):
+    async def run():
+        _fast_beats(monkeypatch)
+        server, tracker, engine, _ = _server()
+        protocol = YARGProtocol(engine, tracker, _Power())
+        protocol.bind_test_controls(server)
+        packet = build_packet(cue=CueByte.CHORUS, strobe=StrobeSpeed.FAST, bpm=160)
+        protocol.datagram_received(packet, ())
+        tracker._last_packet_time = 0
+        assert server._handle_test_action({"action": "pattern", "pattern": PATTERN})[0] == 200
+        await _spin()
+        protocol.datagram_received(b"bad", ())
+        assert tracker.test_active and not tracker.connected
+        assert tracker.packets_received == 1
+        engine.cues.clear()
+        engine.strobes.clear()
+        engine.beats.clear()
+        protocol.datagram_received(packet, ())
+        assert not tracker.test_active and tracker.test_ended == "yarg"
+        assert tracker.packets_received == 2
+        assert server._beat_task is None
+        await _spin(10)
+        for _ in range(2):
+            assert server._handle_test_action({"action": "stop"}) == (200, "Stopped")
+        assert tracker.test_ended == "yarg"
+        assert tracker.current_cue == CueByte.CHORUS
+        assert engine.cues == [CueByte.NO_CUE, CueByte.CHORUS]
+        assert engine.strobes == [StrobeSpeed.OFF, StrobeSpeed.FAST]
+        assert len(engine.beats) == 1 and engine.bpm == 160
+
+    asyncio.run(run())
+
+
 def test_a_running_pattern_ends_when_yarg_connects(monkeypatch):
     async def run():
         _fast_beats(monkeypatch)
@@ -235,8 +314,8 @@ def test_a_running_pattern_ends_when_yarg_connects(monkeypatch):
     asyncio.run(run())
 
 
-def test_takeover_lets_yargs_cue_through_even_if_it_was_already_sent(monkeypatch):
-    """The real handover: YARG's first datagrams land before the test notices."""
+def test_polling_fallback_rearms_the_next_packet_without_the_hook(monkeypatch):
+    """Legacy callers can receive YARG's first datagrams before the test notices."""
     async def run():
         _fast_beats(monkeypatch)
         tracker = StatusTracker()

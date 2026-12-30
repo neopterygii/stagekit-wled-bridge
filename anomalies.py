@@ -21,6 +21,8 @@ import time
 from collections import Counter, deque
 from datetime import datetime
 
+from protocol.schema import KNOWN_VERSIONS
+
 # ---------------------------------------------------------------- tuning (all seconds unless noted)
 
 SILENCE_S = 5.0            # no SSE event this long = bridge down
@@ -133,6 +135,18 @@ def _get(d, *path, default=None):
             return default
         d = d.get(p)
     return default if d is None else d
+
+
+def _trusted_practice(state):
+    # Schema 1 withholds the scene for incomplete layouts, but can still
+    # identify Practice when the pause byte is uncertain.
+    if not isinstance(state, dict) or state.get("scene") != "Practice":
+        return False
+    version = state.get("datagram_version")
+    age = state.get("packet_age_ms")
+    return (state.get("schema_version") == 1 and state.get("connected") is True
+            and type(age) is int and 0 <= age < 3000
+            and type(version) is int and version > 1 and version in KNOWN_VERSIONS)
 
 
 class Episode:
@@ -361,8 +375,9 @@ class Detector:
         bad = []
         if cue.startswith("UNKNOWN"):
             bad.append(f"cue {cue}")
-        if (snap.get("scene_id") or 0) > 4:
-            bad.append(f"scene id {snap.get('scene_id')}")
+        scene_id = snap.get("scene_id") or 0
+        if scene_id > 4 and not (scene_id == 5 and _trusted_practice(snap.get("game_state"))):
+            bad.append(f"scene id {scene_id}")
         if playing and not 30 <= bpm <= 400:
             bad.append(f"bpm {bpm}")
         # One-shot inputs set on every datagram: the protocol is already ignoring them, and this

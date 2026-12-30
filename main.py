@@ -33,6 +33,7 @@ from config import (
     ANOMALY_DETECTION, ANOMALY_DIR,
     LOG_LEVEL,
 )
+from protocol import schema
 from protocol.yarg_packet import (
     parse_packet, BeatByte, CueByte, KeyframeByte, StrobeSpeed,
     KNOWN_DATAGRAM_VERSIONS,
@@ -69,6 +70,20 @@ CALIBRATION_MAX_S = 600.0     # calibration mode switches itself off after this
 STUCK_ONESHOT_RUN = 8
 
 
+def _complete_layout(version: int, data: bytes) -> bool:
+    """Rendering tolerates partial input. Game state requires every declared pair."""
+    if version not in schema.KNOWN_VERSIONS:
+        return False
+    layout = schema.LAYOUTS[version]
+    if len(data) < layout.size:
+        return False
+    offset = layout.star_power_count
+    if offset is None:
+        return True
+    declared = data[offset] | (data[offset + 1] << 8)
+    return declared <= (len(data) - layout.size) // 2
+
+
 class YARGProtocol(asyncio.DatagramProtocol):
     """Receives YARG UDP packets and feeds the cue engine."""
 
@@ -77,6 +92,7 @@ class YARGProtocol(asyncio.DatagramProtocol):
         self.engine = engine
         self.tracker = tracker
         self.wled_power = wled_power
+        self._test_controls = None
         # Optional CaptureController. When a recording is active its recorder
         # buffers datagrams for replay; see replay/controller.py.
         self.capture = capture
@@ -100,6 +116,11 @@ class YARGProtocol(asyncio.DatagramProtocol):
         self._stuck: tuple = ()
         self._warned_versions: set[int] = set()
 
+    def bind_test_controls(self, server: StatusServer):
+        """Pair the pre-dispatch handover with the receiver's change-gate reset."""
+        self._test_controls = server
+        server.on_yarg_takeover = self.release_latched_state
+
     def datagram_received(self, data: bytes, addr: tuple) -> None:
         # Record before parsing, so a capture holds exactly what arrived —
         # malformed and truncated datagrams included. Those are the ones worth
@@ -116,7 +137,9 @@ class YARGProtocol(asyncio.DatagramProtocol):
         if pkt is None:
             return
 
-        self.tracker.on_packet()
+        if self._test_controls is not None:
+            self._test_controls.on_yarg_packet()
+        self.tracker.on_packet(pkt, _complete_layout(pkt.datagram_version, data))
 
         # Datagram-version guard. parse_packet knows one layout per version
         # range; an unknown version parses at the newest known offsets, but
@@ -301,7 +324,8 @@ class YARGProtocol(asyncio.DatagramProtocol):
         was constructed with, which no real byte can equal, and the first packet
         of the next stream re-sends the whole set.
 
-        Called from the watchdog's worker thread, not the event loop. That is
+        Called on the event loop for test handover and from the watchdog's
+        worker thread on idle release. The latter is
         the same concurrency the render thread already sees from
         `datagram_received` — `on_cue()` rebinds its pattern lists rather than
         mutating them, so a reader sees the old set or the new one, never a
@@ -1645,9 +1669,7 @@ async def main() -> int:
     # gone, the protocol owns the state latched from it. Wired here because the
     # protocol does not exist until create_datagram_endpoint has run.
     wled_power.on_release = protocol.release_latched_state
-    # A dashboard test pattern hands over the same way when YARG starts
-    # sending while it runs.
-    status_server.on_yarg_takeover = protocol.release_latched_state
+    protocol.bind_test_controls(status_server)
 
     # Start status broadcast task
     broadcast_task = asyncio.create_task(tracker.broadcast_loop(wled_power=wled_power, settings=settings))

@@ -1,0 +1,108 @@
+<section id="look" class="sub" hidden>
+<div class="row subhead"><a class="text" href="#stage"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Back to Stage</a><small id="look-summary" class="crumb"></small></div>
+<h1 id="look-heading" tabindex="-1">Look</h1>
+
+<p id="look-state" class="amber"></p>
+<div class="mainGrid">
+<div>
+<section class="panel">
+<div class="row"><h2><label for="brightness-slider">Brightness</label></h2><div class="reading"><output id="brightness-value" for="brightness-slider">—</output>
+<small id="brightness-raw"></small></div></div>
+<div class="look-frame"><canvas id="look-canvas" class="track" width="60" height="1" role="img" aria-label="Outgoing sample" hidden></canvas></div>
+<div class="row previewLine"><small id="lookSource"></small><button class="text visuals" id="lookVisuals">Hide visuals</button></div>
+<button class="refresh" id="refreshLook" hidden>Refresh sample</button>
+
+<div class="range">
+  <button id="brightness-less" aria-label="Decrease brightness">−</button>
+  <input id="brightness-slider" type="range" min="0" max="255" step="1">
+  <button id="brightness-more" aria-label="Increase brightness">+</button>
+</div>
+<div id="brightness-result"></div>
+<p>Changes affect the live look. Power and idle brightness are separate.</p>
+</section>
+<section class="panel">
+<h2>Palette</h2>
+<div id="palettes"></div>
+<div id="palette-result"></div>
+</section>
+</div>
+<div>
+<section class="panel">
+<h2>Color and motion</h2>
+<p>Palette strictness controls how closely accents and gradients follow the palette.</p>
+<div id="strictness-field"></div>
+<div id="motion-effects"></div>
+<div id="blur-field"></div>
+<details class="extra"><summary>Accents</summary><div id="effect-toggles"></div></details>
+<details class="extra"><summary>Venue response</summary>
+<p>Venue size affects sparkle. Song sections change hue and energy.</p>
+<div id="venue-field"></div><div id="section-field"></div><div id="venue-effects"></div>
+</details>
+</section>
+</div>
+<details class="panel" id="idle-look"><summary>Idle look</summary>
+<p id="idle-mode-text"></p>
+<p>Runs on WLED after the input gap. Black stays powered. Off skips the preset and powers down at grace, before the idle power timeout.</p>
+<div id="idle-mode-field"></div><div id="idle-grace-field"></div>
+<div id="idle-preset">
+<p>The next idle handoff uses the new preset. WLED can take a few seconds to release realtime input.</p>
+<p id="choices-state" role="status"></p><button id="choices-retry" hidden>Retry choices</button>
+<div id="idle-effect-field"></div><div id="idle-palette-field"></div>
+<div id="idle-color-field"></div><div id="idle-brightness-field"></div>
+<div id="idle-speed-field"></div><div id="idle-intensity-field"></div>
+</div>
+</details>
+</div>
+</section>
+<style>
+:is(#look,#check,#confirm-action) :is(button,select,input){max-inline-size:100%}
+:is(#look,#check) p:empty{display:none}
+:is(#look,#check) .row{flex-wrap:wrap}
+:is(#look,#check) button:focus-visible{outline:3px solid var(--lime);outline-offset:3px;box-shadow:0 0 0 3px var(--bg)}
+:is(#look,#check) [id$="-result"] button{margin:4px 6px 6px 0}
+:is(#look,#check) [role=status]{font-size:.9rem;margin:8px 0}
+#look .reading{display:flex;flex-direction:column;align-items:end;gap:2px}
+#look .reading output{font-size:1.5rem}
+#check .strobe-group{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(7rem,100%),1fr))}
+#check .strobe-group button{margin:0;min-height:48px}
+#look .range{gap:8px;margin:8px 0}
+#look .range button{min-height:48px}
+/* The frame keeps its height while the preview is hidden, so the slider never moves. */
+.look-frame{position:relative;height:44px;margin:8px 0;box-sizing:border-box;border:1px dashed #343c40;border-radius:10px;background:#15191c}
+#look .track{position:absolute;inset:-1px;width:calc(100% + 2px);box-sizing:border-box}
+#look .edit,#check .edit{margin-top:16px}
+:is(#look,#check) label,#idle-look summary{font-weight:600}
+#look summary{cursor:pointer;padding-block:12px;min-height:48px}
+#look .extra{margin-top:16px}
+#idle-look summary{font-size:1.25rem}
+:is(#look,#check) input[type=range]{margin:0;min-height:44px}
+:is(#look,#check) :is(input[type=number],input[type=color],select){
+  width:100%;min-height:46px;border:1px solid var(--edge);background:var(--lift);
+  padding:8px;color:var(--ink);border-radius:8px;margin:6px 0
+}
+#look .switch-row{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center;column-gap:10px;border-top:1px solid var(--line);padding-top:8px}
+#look .switch-row label{grid-column:2;grid-row:1;cursor:pointer;padding:12px 0}
+#look .switch-row input{margin:0;width:26px;height:26px}
+#look .switch-row div[id$="-line"]{grid-row:1;grid-column:1;display:grid;place-items:center;min-height:44px}
+#look .switch-row small,#look .switch-row div[id$="-result"]{grid-column:2}
+#look .switch-row small{grid-row:2}
+#idle-color-line{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(4.2rem,100%),1fr));gap:6px}
+#palettes button.awaiting{border:2px dashed var(--warn)}
+#palettes button:focus-visible{outline:3px solid var(--lime);outline-offset:3px}
+#check .exit{min-height:48px;color:var(--warn);border-color:currentColor}
+#check .range{gap:8px;margin:4px 0}
+#check .range button{height:48px}
+#check #remote{display:block;min-inline-size:0;width:100%}
+#check #test-bpm{margin-bottom:16px}
+#check .panel button{margin-block:4px}
+#confirm-action{background:var(--panel);border:1px solid var(--edge);border-radius:16px;color:var(--ink);
+  padding:20px;max-inline-size:min(28rem,92vw);max-height:90dvh;overflow:auto}
+#confirm-action::backdrop{background:rgb(0 0 0 / .8)}
+#confirm-action .row{flex-wrap:wrap}
+#confirm-action p{margin:14px 0 22px}
+@media(min-width:821px){#look .mainGrid{grid-template-columns:minmax(0,1.4fr) minmax(320px,1fr);row-gap:0;align-items:start}
+#look .mainGrid>div:nth-child(2){grid-column:2;grid-row:1 / 3}
+#idle-look{grid-column:1;grid-row:2}}
+@media(max-width:639px){#look .panel,#check .panel{margin-bottom:14px}}
+@media(forced-colors:active){#palettes button[aria-pressed=true]{outline:2px solid Highlight}}
+</style>

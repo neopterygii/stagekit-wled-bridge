@@ -1,0 +1,67 @@
+<section id="check" class="sub" hidden>
+<div class="row subhead"><a class="text" href="#stage"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Back to Stage</a><small id="check-summary" class="crumb"></small></div>
+<h1 id="check-heading" tabindex="-1">Check</h1>
+<p id="check-state" class="amber"></p>
+<fieldset id="remote" disabled>
+<div class="mainGrid">
+<div>
+<section class="panel">
+  <h2>Test patterns</h2>
+  <p id="test-reason"></p>
+  <p id="active-test"></p>
+  <button id="stop-here" onclick="desk.actions.stopTest()" class="exit" hidden>Stop test</button>
+  <p id="test-note" tabindex="-1" role="status"></p>
+  <label for="pattern">Next pattern</label>
+  <select id="pattern"></select>
+  <div class="row"><label for="test-bpm">Test tempo</label><b id="tempo-value"></b></div>
+  <input id="test-bpm" type="range" min="60" max="240" step="1" value="120">
+  <div id="tempo-result"></div>
+  <p>A pattern can turn on the lights. Starting one resets strobe and restarts the 10-minute limit. Changing tempo keeps the same limit.</p>
+  <button class="primary" id="start-test">Start test</button>
+  <div id="pattern-result"></div>
+  <h3>Strobe</h3>
+  <p id="strobe-info"></p>
+  <div class="strobe-group">
+    <button id="strobe-off" class="exit">Strobe off</button>
+    <button id="strobe-slow">Slow</button><button id="strobe-medium">Medium</button>
+    <button id="strobe-fast">Fast</button><button id="strobe-fastest">Fastest</button>
+  </div>
+  <div id="strobe-result"></div>
+</section>
+<section class="panel">
+  <h2>Alignment</h2>
+  <p>Fast cues snap and slow cues fade over 250 ms.</p>
+  <div id="cue-fade-field"></div>
+  <p>Delay moves output later. The default of 0 ms bypasses the buffer. The preview and pod cannot measure alignment with sound.</p>
+  <div id="output-delay-field"></div>
+  <h3>Calibration flash</h3>
+  <p>White flashes replace the show for 60 ms per counted beat at the current brightness. This normally ends after 10 minutes of rendering and clears on restart.</p>
+  <p id="flash-reason"></p>
+  <button id="start-flash">Start calibration flash</button>
+  <button class="exit" hidden id="end-here">End flash</button>
+  <p id="flash-note" tabindex="-1" role="status"></p>
+  <div id="flash-result"></div>
+</section>
+</div>
+<div>
+<section class="panel">
+  <h2>Output</h2>
+  <div id="fps-field"></div>
+  <div id="direction-field"></div>
+</section>
+<section class="panel">
+  <h2>Power</h2>
+  <p id="power-state"></p><p id="power-timer"></p><p id="wifi-info"></p>
+  <p>On can enter the idle look. New input can restore output after Off.</p>
+  <div class="row"><button id="power-on">Power on</button><button id="power-off">Power off</button></div>
+  <div id="power-result"></div>
+</section>
+</div>
+</div>
+</fieldset>
+</section>
+<dialog id="confirm-action" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-body"></p>
+  <div class="row"><button id="cancel-action" autofocus>Cancel</button><button id="accept-action">Confirm</button></div>
+</dialog>
