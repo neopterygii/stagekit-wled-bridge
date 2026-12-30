@@ -34,6 +34,13 @@ touching a setting: fast and slow blackouts now go fully dark. It covers the cha
 - **Beat check.** *Check → Start beat check* plays three moving cues for 12
   seconds at 120 BPM, with YARG not sending. It stops by itself, and at once if
   YARG starts.
+- **Band layout.** An optional switch under *Look → Accents*, off by default.
+  Drums, guitar, bass, keys and vocals each get their own fifth of the strip,
+  the same places the camera cuts use. Notes, performer highlights and the
+  vocal ribbon follow it. Switching it off brings back the usual look.
+- **Band check.** *Check → Start band check* gives each part a two-second turn,
+  then drums and vocals together, with YARG not sending. It stops by itself
+  after 12 seconds, and at once if YARG starts.
 - **A better "beats stopped" warning.** It now counts beats the lights acted on,
   so pausing or running a test no longer sets it off.
 - **Output Delay.** A control under *Check → Alignment*, 0 to 500 ms, default 0.
