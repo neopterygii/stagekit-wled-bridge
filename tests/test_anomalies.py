@@ -157,6 +157,91 @@ def test_parser_garbage_and_beat_stall():
     assert "beat_stalled" not in kinds(evs)
 
 
+def timed_snap(t, *, seq=0, segment=1, source="game", **kw):
+    data = snap(t, **kw)
+    data["stagekit"] = {"timing": {
+        "seq": seq, "game_beat_seq": seq, "segment": segment, "source": source, "events": [],
+    }}
+    return data
+
+
+def beat_events(det, t, data):
+    det.bridge(t, data)
+    return [e for e in det.drain() if e["kind"] == "beat_stalled"]
+
+
+def test_filler_warns_once_at_ten_seconds_and_next_accepted_beat_clears():
+    det = pm.Detector()
+    events = []
+    for i in range(121):
+        data = timed_snap(i / 10, beats=i + 1)
+        data["game_state"] = practice_state(scene="Gameplay")
+        data["last_beat"] = 3
+        data["stagekit"]["timing"]["seq"] = i  # unrelated timing events
+        events.extend(beat_events(det, i / 10, data))
+    assert [(e["t"], e["phase"], e["level"]) for e in events] == [(10, "start", "WARN")]
+    cleared = beat_events(det, 12.1, timed_snap(12.1, seq=122, beats=121))
+    assert [e["phase"] for e in cleared] == ["end"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"paused": True}, {"scene": "Menu"}, {"connected": False}, {"test_active": True},
+    {"game_state": practice_state()}, {"game_state": practice_state(state="unknown", scene=None)},
+    {"game_state": practice_state(state="paused", scene="Gameplay", paused=True)},
+])
+def test_only_playing_gameplay_counts_toward_a_stall(changes):
+    det = pm.Detector()
+    for t in (0, 9, 10, 21, 22, 31.9):
+        data = timed_snap(t, beats=4)
+        if 10 <= t <= 21:
+            data.update(changes)
+        assert not beat_events(det, t, data)
+    assert beat_events(det, 32, timed_snap(32, beats=4))[0]["phase"] == "start"
+
+
+@pytest.mark.parametrize("change", [
+    {"segment": 2}, {"seq": 0}, {"commit": "def"}, {"pkts": 0},
+])
+def test_beat_stall_restarts_at_boundary(change):
+    det = pm.Detector()
+    assert not beat_events(det, 0, timed_snap(0, seq=7, beats=7, pkts=1))
+    for t in (9, 10, 18.9, 19):
+        data = timed_snap(t, beats=7, **({"seq": 7} | change))
+        events = beat_events(det, t, data)
+        assert [e["phase"] for e in events] == (["start"] if t == 19 else [])
+
+
+@pytest.mark.parametrize("bad", [
+    {"source": "test"}, {"source": "none"}, {"source": "other"},
+    {"segment": None}, {"segment": True}, {"game_beat_seq": None},
+    {"game_beat_seq": False}, {"game_beat_seq": -1}, {"game_beat_seq": "3"},
+    {"game_beat_seq": 1.5}, {"game_beat_seq": []},
+])
+def test_ineligible_or_malformed_timing_cannot_warn(bad):
+    det = pm.Detector()
+    for t in (0, 11):
+        data = timed_snap(t, beats=3)
+        data["stagekit"]["timing"].update(bad)
+        assert not beat_events(det, t, data)
+
+
+def test_missing_game_beat_seq_in_a_timing_block_resets_the_timer():
+    det = pm.Detector()
+    for t in (0, 9, 10, 11, 20):
+        data = timed_snap(t, beats=3)
+        if t in (9, 10):
+            del data["stagekit"]["timing"]["game_beat_seq"]
+        assert not beat_events(det, t, data)
+
+
+def test_switching_between_legacy_and_accepted_beats_starts_a_new_interval():
+    det = pm.Detector()
+    for t in (0, 9, 10, 18, 27.9, 28):
+        data = snap(t, beats=0) if 9 <= t < 18 else timed_snap(t, beats=0)
+        events = beat_events(det, t, data)
+        assert [e["phase"] for e in events] == (["start"] if t == 28 else [])
+
+
 def test_yarg_lost_mid_song_but_not_after_menu():
     det = pm.Detector(BRIDGE_IP)
     evs = run(det, 5) + run(det, 12, start=5, connected=False)

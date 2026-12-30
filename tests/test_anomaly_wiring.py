@@ -9,16 +9,20 @@ import json
 import sys
 from array import array
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import anomalies
 import main
 from main import LEVEL_RING, RenderThread, _read_pids, wire_anomalies
 from replay.capture import read_capture
 from status_server import StatusServer, StatusTracker
-from tests.test_anomalies import practice_state, snap
+from tests.test_anomalies import practice_state, snap, timed_snap
 
 
 class FakeRender:
@@ -133,6 +137,36 @@ def test_hook_detects_from_frames_and_writes_replayable_evidence(tmp_path, monke
     assert statuses and "settings" not in json.loads(statuses[-1])["snap"]
     day_log = list((tmp_path / "anomalies").glob("*.jsonl"))
     assert day_log and "black_strip" in day_log[0].read_text()
+
+
+@pytest.mark.parametrize("snapshot,raw_advances,warns", [
+    (snap, True, False), (snap, False, True), (timed_snap, True, True),
+])
+def test_beat_stall_matches_external_watcher_and_omits_stagekit_from_evidence(
+        tmp_path, monkeypatch, snapshot, raw_advances, warns):
+    clock = Clock()
+    start = clock.t
+    tracker, render, log, loop = _wired(tmp_path, monkeypatch, clock)
+    watcher = anomalies.Detector()
+    try:
+        with ThreadPoolExecutor(max_workers=1) as writer:
+            loop.set_default_executor(writer)
+            for i in range(111):
+                clock.t = start + i / 10
+                render.send(100)
+                data = snapshot(i / 10, beats=i if raw_advances else 0)
+                tracker.on_snapshot(data)
+                watcher.bridge(clock.t, data)
+    finally:
+        loop.close()
+    embedded = [e for e in log.since(0) if e["kind"] == "beat_stalled"]
+    external = [e for e in watcher.drain() if e["kind"] == "beat_stalled"]
+    expected = [start + 10] if warns else []
+    assert [e["t"] for e in embedded] == [e["t"] for e in external] == expected
+    if embedded:
+        path = tmp_path / "captures" / embedded[0]["evidence_file"]
+        statuses = path.with_suffix(".status.jsonl").read_text().splitlines()
+        assert statuses and all("stagekit" not in json.loads(row)["snap"] for row in statuses)
 
 
 def test_calibration_flash_is_not_reported_as_a_black_strip(tmp_path, monkeypatch):
