@@ -13,10 +13,11 @@ import math
 import threading
 import time
 from http import HTTPStatus
+from typing import NamedTuple
 
 from protocol.yarg_packet import (
     CueByte, BeatByte, SceneIndexByte, StrobeSpeed, CameraCutSubject,
-    VenueSizeByte, SongSectionByte,
+    VenueSizeByte, SongSectionByte, YARGPacket,
 )
 from version import BUILD_INFO
 
@@ -81,6 +82,94 @@ STAGEKIT_WINDOW_S = 1.0     # history each snapshot carries; > the 0.1 s push
 STAGEKIT_LOG_MAX = 256      # ~4 s of changes at the 60 fps render ceiling
 
 
+class _PacketSample(NamedTuple):
+    """Last accepted input, independent of engine latches and render updates."""
+    received: float
+    version: int | None = None
+    complete: bool = False
+    scene: int = 0
+    pause: int = 0
+    cue: int = CueByte.NO_CUE
+    section: int = SongSectionByte.NONE
+    bpm: float = 0.0
+    spotlight: int = 0
+    singalong: int = 0
+    active_count: int = 0
+    charge: float = 0.0
+
+    def age(self, now: float) -> float:
+        return max(0.0, now - self.received)
+
+
+def _classify(sample: _PacketSample | None, connected: bool, test: bool) -> tuple[str, str | None]:
+    if test:
+        return "test", None
+    if sample is None:
+        return "waiting", None
+    if not connected:
+        return "signal_lost", None
+    if not sample.complete:
+        return "unknown", None
+    if sample.scene in (SceneIndexByte.MENU, SceneIndexByte.SCORE, SceneIndexByte.CALIBRATION):
+        scene = _SCENE_NAMES[sample.scene]
+        return scene.lower(), scene
+    if sample.scene == SceneIndexByte.GAMEPLAY:
+        scene = "Gameplay"
+    elif sample.scene == 5 and sample.version != 1:
+        # Practice is absent from the legacy scene enum and was added after v1.
+        scene = "Practice"
+    else:
+        return "unknown", None
+    if sample.version == 1 or sample.pause not in (1, 2):
+        return "unknown", scene
+    return ("paused" if sample.pause == 2 else "playing"), scene
+
+
+def _game_state(sample: _PacketSample | None, now: float, test: bool,
+                output_live: bool, power: dict | None) -> dict:
+    """Project one receipt and cached output observations into schema 1."""
+    age = sample.age(now) if sample else None
+    connected = age is not None and age < CONNECTED_TIMEOUT
+    state, scene = _classify(sample, connected, test)
+    in_song = None
+    if state in ("playing", "paused"):
+        in_song = True
+    elif state in ("menu", "score", "calibration"):
+        in_song = False
+    result = {
+        "schema_version": 1,
+        "state": state,
+        "connected": connected,
+        "packet_age_ms": int(age * 1000) if age is not None else None,
+        "datagram_version": sample.version if sample else None,
+        "scene": scene,
+        "in_song": in_song,
+        "paused": state == "paused" if in_song else None,
+        "cue": None, "section": None, "bpm": None,
+        "performers": None, "star_power": None,
+        "output_live": output_live,
+        "wled": ({"mode": power["mode"], "reachable": power["reachable"]}
+                 if power is not None else None),
+    }
+    if not in_song or sample is None:
+        return result
+
+    if sample.cue != CueByte.NO_CUE and sample.cue in _CUE_NAMES:
+        result["cue"] = {"id": sample.cue, "name": _CUE_NAMES[sample.cue]}
+    if sample.section != SongSectionByte.NONE:
+        result["section"] = SongSectionByte.NAMES.get(sample.section)
+    if math.isfinite(sample.bpm) and sample.bpm > 0:
+        result["bpm"] = sample.bpm
+    result["performers"] = {"spotlight": sample.spotlight, "singalong": sample.singalong}
+    if sample.version >= 4:
+        result["star_power"] = {
+            "active": sample.active_count > 0,
+            "active_count": sample.active_count,
+            "charge": sample.charge,
+        }
+    return result
+
+
 class StatusTracker:
     """Collects bridge state for the status page."""
 
@@ -110,7 +199,7 @@ class StatusTracker:
         # mutated, by YARGProtocol; empty in normal running.
         self.stuck_inputs: list = []
         self.render_thread = None  # set after creation in main()
-        self._last_packet_time = 0.0
+        self._latest: _PacketSample | None = None
 
         # Whether the last rendered frame actually left for the strip. Written
         # from the render thread (plain bool, GIL-safe) off the same
@@ -160,11 +249,22 @@ class StatusTracker:
         return len(self._sse_queues) > 0
 
     @property
+    def _last_packet_time(self) -> float:
+        return self._latest.received if self._latest else 0.0
+
+    @_last_packet_time.setter
+    def _last_packet_time(self, received: float):
+        # Diagnostic callers backdate a receipt to exercise sender loss.
+        if self._latest is None:
+            self._latest = _PacketSample(received)
+        else:
+            self._latest = self._latest._replace(received=received)
+
+    @property
     def connected(self) -> bool:
         """True if we've heard a YARG packet recently."""
-        if self._last_packet_time == 0.0:
-            return False
-        return (time.monotonic() - self._last_packet_time) < CONNECTED_TIMEOUT
+        sample = self._latest
+        return sample is not None and sample.age(time.monotonic()) < CONNECTED_TIMEOUT
 
     @property
     def cue_held(self) -> bool:
@@ -191,11 +291,20 @@ class StatusTracker:
             return False
         return self._last_frame_sent
 
-    def on_packet(self):
+    def on_packet(self, packet: YARGPacket | None = None, complete: bool = False):
         now = time.monotonic()
+        if packet is None:
+            self._latest = _PacketSample(now)
+        else:
+            self._latest = _PacketSample(
+                received=now, version=packet.datagram_version, complete=complete,
+                scene=packet.scene, pause=packet.paused, cue=packet.lighting_cue,
+                section=packet.song_section, bpm=packet.bpm,
+                spotlight=packet.spotlight, singalong=packet.singalong,
+                active_count=packet.sp_active_count, charge=packet.sp_charge,
+            )
         self._pkt_count_window.append(now)
         self.packets_received += 1
-        self._last_packet_time = now
         # Trim to last 2 seconds
         cutoff = now - 2.0
         self._pkt_count_window = [t for t in self._pkt_count_window if t > cutoff]
@@ -271,11 +380,22 @@ class StatusTracker:
         self.sp_charge = charge
         self.sp_active_count = active_count
 
+    def game_state(self, wled_power=None) -> dict:
+        """Small read for integrations, independent of dashboard diagnostics."""
+        return _game_state(self._latest, time.monotonic(), self.test_active, self.output_live,
+                           wled_power.power_snapshot() if wled_power is not None else None)
+
     def snapshot(self, wled_power=None, settings=None) -> dict:
         # Recompute packets/sec from the rolling window so the value decays
         # to zero when packets stop arriving (instead of sticking at the
         # last observed rate until the next packet).
         now = time.monotonic()
+        cue = self.current_cue
+        test = self.test_active
+        sample = self._latest
+        output_live = self.output_live
+        power = wled_power.power_snapshot() if wled_power is not None else None
+        game = _game_state(sample, now, test, output_live, power)
         cutoff = now - 2.0
         live = [t for t in self._pkt_count_window if t > cutoff]
         if len(live) != len(self._pkt_count_window):
@@ -285,7 +405,7 @@ class StatusTracker:
 
         d = {
             "cue": self.current_cue_name,
-            "cue_id": self.current_cue,
+            "cue_id": cue,
             "bpm": round(self.bpm, 1),
             "strobe_hz": round(self.strobe_rate, 1),
             "zones": {
@@ -303,10 +423,11 @@ class StatusTracker:
             "beats_received": self.beats_received,
             "beat_phase": round(self.beat_phase, 3),
             "bar_beat": self.bar_beat,
-            "connected": self.connected,
-            "cue_held": self.cue_held,
-            "output_live": self.output_live,
-            "test_active": self.test_active,
+            "connected": game["connected"],
+            "cue_held": not game["connected"] and not test and cue != CueByte.NO_CUE,
+            "output_live": game["output_live"],
+            "game_state": game,
+            "test_active": test,
             "test_pattern": self.test_pattern,
             "test_ended": self.test_ended,
             "scene": _SCENE_NAMES.get(self.scene, "Unknown"),
@@ -330,8 +451,8 @@ class StatusTracker:
             # so the dashboard needs no second request to fill its version line.
             "version": BUILD_INFO,
         }
-        if wled_power:
-            d["wled_power"] = wled_power.power_snapshot()
+        if power is not None:
+            d["wled_power"] = power
         if settings:
             d["settings"] = settings.snapshot()
         if self.render_thread:
@@ -2219,6 +2340,10 @@ class StatusServer:
                 await self._handle_sse(writer)
             elif path in ('/', '/index.html') and method == 'GET':
                 await self._send_response(writer, 200, 'text/html', STATUS_HTML.encode())
+            elif path == '/api/game-state' and method == 'GET':
+                game = self.tracker.game_state(wled_power=self.wled_power)
+                body = json.dumps(game, allow_nan=False).encode()
+                await self._send_response(writer, 200, 'application/json', body, no_store=True)
             elif path == '/api/status' and method == 'GET':
                 snap = self.tracker.snapshot(wled_power=self.wled_power,
                                              settings=self.settings)
@@ -2287,12 +2412,15 @@ class StatusServer:
                            "message": message}).encode()
         await self._send_response(writer, status, 'application/json', resp)
 
-    async def _send_response(self, writer: asyncio.StreamWriter, status: int, content_type: str, body: bytes):
+    async def _send_response(self, writer: asyncio.StreamWriter, status: int, content_type: str,
+                             body: bytes, *, no_store: bool = False):
         reason = HTTPStatus(status).phrase
+        cache = "Cache-Control: no-store\r\n" if no_store else ""
         header = (
             f"HTTP/1.1 {status} {reason}\r\n"
             f"Content-Type: {content_type}\r\n"
             f"Content-Length: {len(body)}\r\n"
+            f"{cache}"
             f"Connection: close\r\n"
             f"\r\n"
         )
