@@ -16,6 +16,7 @@ from http import HTTPStatus
 from typing import NamedTuple
 
 from dashboard import STATUS_HTML
+from timing_feed import TimingFeed
 from protocol.yarg_packet import (
     CueByte, BeatByte, SceneIndexByte, StrobeSpeed, CameraCutSubject,
     VenueSizeByte, SongSectionByte, YARGPacket,
@@ -189,7 +190,8 @@ class StatusTracker:
         # Beat datagrams actually received from YARG. The engine's beat_phase free-runs from BPM,
         # so only this can show YARG having stopped sending beats.
         self.beats_received = 0
-        self.test_active = False
+        self.timing = TimingFeed()
+        self._test_active = False
         self.test_pattern = ""
         # Why the last test pattern ended without the operator stopping it:
         # "timeout", "yarg", or "" while one runs or after a manual stop.
@@ -292,8 +294,22 @@ class StatusTracker:
             return False
         return self._last_frame_sent
 
-    def on_packet(self, packet: YARGPacket | None = None, complete: bool = False):
+    @property
+    def test_active(self) -> bool:
+        return self._test_active
+
+    @test_active.setter
+    def test_active(self, active: bool):
+        self._test_active = active
+        # A whole test can start and stop between two dashboard pushes.
+        self.timing.transition(*_classify(self._latest, self.connected, active))
+
+    def on_packet(self, packet: YARGPacket | None = None,
+                  complete: bool = False) -> TimingFeed | None:
+        """Return the event writer only for a trustworthy playing packet."""
         now = time.monotonic()
+        if self._latest and self._latest.age(now) >= CONNECTED_TIMEOUT:
+            self.timing.transition(*_classify(self._latest, False, self.test_active))
         if packet is None:
             self._latest = _PacketSample(now)
         else:
@@ -310,6 +326,7 @@ class StatusTracker:
         cutoff = now - 2.0
         self._pkt_count_window = [t for t in self._pkt_count_window if t > cutoff]
         self.packets_per_sec = len(self._pkt_count_window) / 2.0
+        return self.timing.packet(now, *_classify(self._latest, True, self.test_active))
 
     def on_cue(self, cue_byte: int):
         self.current_cue = cue_byte
@@ -351,8 +368,12 @@ class StatusTracker:
         cutoff = now - STAGEKIT_WINDOW_S
         with self._zone_log_lock:
             log = list(self._zone_log)
+        sample = self._latest
+        connected = sample is not None and sample.age(now) < CONNECTED_TIMEOUT
+        self.timing.transition(*_classify(sample, connected, self.test_active))
         return {
             "now_ms": round(now * 1000),
+            "timing": self.timing.snapshot(now),
             "events": [[round(t * 1000), *masks] for t, masks in log if t >= cutoff],
             "fog": self.fog,
         }

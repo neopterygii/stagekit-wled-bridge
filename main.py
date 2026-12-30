@@ -139,7 +139,7 @@ class YARGProtocol(asyncio.DatagramProtocol):
 
         if self._test_controls is not None:
             self._test_controls.on_yarg_packet()
-        self.tracker.on_packet(pkt, _complete_layout(pkt.datagram_version, data))
+        timing = self.tracker.on_packet(pkt, _complete_layout(pkt.datagram_version, data))
 
         # Datagram-version guard. parse_packet knows one layout per version
         # range; an unknown version parses at the newest known offsets, but
@@ -174,6 +174,8 @@ class YARGProtocol(asyncio.DatagramProtocol):
         if pkt.lighting_cue != self._last_cue:
             self.engine.on_cue(pkt.lighting_cue)
             self.tracker.on_cue(pkt.lighting_cue)
+            if timing:
+                timing.cue(pkt.lighting_cue)
             self._last_cue = pkt.lighting_cue
 
         # Strobe state change
@@ -190,7 +192,10 @@ class YARGProtocol(asyncio.DatagramProtocol):
                 beat = BeatByte.OFF
         else:
             self._beat_run = 0
-        self.engine.on_beat(beat)
+        if timing:
+            timing.beat(self.engine, beat, "game")
+        else:
+            self.engine.on_beat(beat)
         self.tracker.on_beat(pkt.beat)
 
         # Keyframe events
@@ -201,7 +206,10 @@ class YARGProtocol(asyncio.DatagramProtocol):
                 keyframe = KeyframeByte.OFF
         else:
             self._keyframe_run = 0
-        self.engine.on_keyframe(keyframe)
+        if timing and keyframe == KeyframeByte.NEXT:
+            timing.next_step(self.engine, keyframe)
+        else:
+            self.engine.on_keyframe(keyframe)
 
         # Note-hold accents (Phase 4) — rising-edge per-instrument hits
         # (guitar/bass/drums/keys) light a brief accent in each instrument's
@@ -958,8 +966,7 @@ class RenderThread(threading.Thread):
         # come from the mapper's layer_preview().
         self._PREVIEW_INTERVAL = 0.09  # seconds between preview captures
         self._last_preview_at = 0.0
-        self._preview_strip: list = []
-        self._preview_layers: dict | None = None
+        self._preview_sample: dict | None = None
         # What the preview last described. The dashboard draws the strip from
         # this, so it has to say which of the three it is: our own frames, the
         # device's idle look, or nothing at all.
@@ -1158,8 +1165,7 @@ class RenderThread(threading.Thread):
             self._delay_flush()
             self._frames_idle += 1
             self._preview_source = self._wled_power.mode
-            self._preview_strip = []
-            self._preview_layers = None
+            self._preview_sample = None
             self._tracker.on_render(self._engine.zones,
                                     self._engine.strobe_hz(),
                                     self._engine.bpm,
@@ -1199,8 +1205,10 @@ class RenderThread(threading.Thread):
         # Live-preview gate: only capture when the dashboard is open and the
         # throttle interval has elapsed, so the mapper does the per-layer
         # downsample only when it will actually be shown.
-        want_preview = (self._tracker.has_subscribers and
-                        (now - self._last_preview_at) >= self._PREVIEW_INTERVAL)
+        watching = self._tracker.has_subscribers
+        if not watching:
+            self._preview_sample = None
+        want_preview = watching and (now - self._last_preview_at) >= self._PREVIEW_INTERVAL
 
         # Render pixels
         reverse = self._settings.direction == "reverse"
@@ -1299,12 +1307,23 @@ class RenderThread(threading.Thread):
         # Live preview: downsample the frame actually sent (captures strobe
         # blackout and cross-fade) and grab the mapper's per-layer rows.
         if want_preview:
-            self._preview_strip = LEDMapper.downsample_rgb(
+            strip = LEDMapper.downsample_rgb(
                 pixel_data, MAPPED_REGION, PREVIEW_CELLS)
             # The layer rows are the mapper's, for the frame just rendered:
             # with an output delay they lead the strip row by that delay, and
             # in calibration mode they are not on the strip at all.
-            self._preview_layers = None if calibrating else self._mapper.layer_preview()
+            layers = [] if calibrating else self._mapper.layer_preview()["layers"]
+            # The mapper reuses its small RGB buffers. Detach them before
+            # publishing the whole sample to the event loop in one assignment.
+            for layer in layers:
+                layer["rgb"] = layer["rgb"].copy()
+            self._preview_sample = {
+                "cells": PREVIEW_CELLS,
+                "source": DeviceMode.LIVE,
+                "sample_ms": round(now * 1000),
+                "strip": strip,
+                "layers": layers,
+            }
             self._last_preview_at = now
 
         return pixel_data
@@ -1334,24 +1353,17 @@ class RenderThread(threading.Thread):
                   does not render and therefore cannot preview;
           "off"   the strip is powered down.
 
-        Returns None only before the first capture, when there is nothing to
-        say at all.
+        Returns None while live without a captured sample.
         """
-        if self._preview_source == DeviceMode.LIVE:
-            if not self._preview_strip:
-                return None
-            return {
-                "cells": PREVIEW_CELLS,
-                "source": DeviceMode.LIVE,
-                "strip": self._preview_strip,
-                "layers": self._preview_layers["layers"] if self._preview_layers else [],
-            }
+        source = self._preview_source
+        if source == DeviceMode.LIVE:
+            return self._preview_sample
         # Empty pixel lists rather than an omitted key: every consumer already
         # renders "no data" as black, so the strip goes dark on its own without
         # each of them needing to learn about `source` first.
         return {
             "cells": PREVIEW_CELLS,
-            "source": self._preview_source,
+            "source": source,
             "strip": [],
             "layers": [],
         }
