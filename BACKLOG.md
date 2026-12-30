@@ -39,8 +39,16 @@ the repo. Query the running container when an item needs live evidence
 template" as a backlog step.
 
 **Design of the next two pushes, including the dashboard UI/UX** (`feature`):
-IN PROGRESS (Codex, 2026-12-29). It also decides where W4 lands, so do not start
-W4 separately.
+IN PROGRESS (Codex, 2026-12-29). Designed, waiting for the operator's decisions:
+[plan](docs/design/next-two-pushes.md), [dashboard](docs/design/dashboard-ux.md).
+W4 is part of push 1, so do not start it separately. The design work also turned
+up three bugs, all reproduced on synthetic input and all fixed by push 1:
+
+- A Stop sent while YARG is playing and no test is running blanks the strip until
+  the cue next changes. The page hides the button then, so it takes a late tap or
+  a direct API call.
+- Practice mode raises a false `parser_garbage` alert ("scene id 5").
+- On a phone, the layer previews make the page 814 px wide during a song.
 
 In order:
 
