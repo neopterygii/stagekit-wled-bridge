@@ -96,7 +96,9 @@ function renderPage(reason) {
     const mark = byId('mark');
     mark.hidden = m.headline.length > 12;
     mark.className = 'mark ' + (play ? 'play' : m.state);
-    mark.textContent = play ? '▶' : pause ? 'Ⅱ' : m.state === 'test' ? '✓' : '·';
+    mark.innerHTML = '<svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="' +
+      (play ? 'M6 3v18l14-9z' : pause ? 'M8 5v14m8-14v14' : m.state === 'test' ?
+        'M3 12l6 6L21 6' : 'M12 5v8m0 4v2') + '"/></svg>';
   }
   put('eyebrow', m.context);
   put('send', m.output);

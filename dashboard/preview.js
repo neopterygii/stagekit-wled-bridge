@@ -8,7 +8,7 @@ const visuals = (() => {
     return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
   });
   // WCAG 2.2 general and red flash thresholds. Count either direction,
-  // including changes across a ramp, without assuming a minimum flash area.
+  // including cumulative changes over a ramp.
   function color(r, g, b) {
     const R = linear[r], G = linear[g], B = linear[b];
     const X = .4124564*R + .3575761*G + .1804375*B;
@@ -18,28 +18,62 @@ const visuals = (() => {
     return {Y, red:R > 0 && R >= .8*(R+G+B), u:4*X/denominator, v:9*Y/denominator};
   }
   const neutral = color(0,0,0);
-  function transition(a,b) {
-    return (Math.min(a.Y,b.Y) < .8 && Math.abs(a.Y-b.Y) >= .1) ||
-      ((a.red || b.red) && Math.hypot(a.u-b.u, a.v-b.v) > .2);
+  // Follow the extreme in the current direction. A ramp can accumulate to
+  // one transition. Only a qualifying reversal starts the opposite one.
+  function track() {
+    return {low:0, high:0, direction:0, red:neutral, general:[], saturated:[]};
+  }
+  function observe(cell, sample, now) {
+    const y = sample.Y;
+    const up = cell.direction <= 0 && cell.low < .8 && y-cell.low >= .1;
+    const down = cell.direction >= 0 && y < .8 && cell.high-y >= .1;
+    if (up || down) {
+      cell.direction = up ? 1 : -1;
+      cell.low = cell.high = y;
+      cell.general.push(now);
+    } else {
+      cell.low = Math.min(cell.low,y);
+      cell.high = Math.max(cell.high,y);
+    }
+    const ref = cell.red;
+    const redStep = sample.red !== ref.red && Math.hypot(sample.u-ref.u,sample.v-ref.v) > .2;
+    if (redStep) cell.saturated.push(now);
+    if (redStep || sample.red === ref.red) cell.red = sample;
+    for (const times of [cell.general,cell.saturated]) {
+      while (times.length && now-times[0] >= 1000) times.shift();
+    }
+    return cell.general.length >= 6 || cell.saturated.length >= 6;
   }
 
-  // Retain turning points since the last qualifying transition. Comparing
-  // only adjacent samples misses a slow ramp or a small initial reversal.
-  function observe(cell, sample, now) {
-    cell.times = cell.times.filter(t => now-t < 1000);
-    if (cell.ramp.some(c => transition(c, sample))) {
-      cell.times.push(now);
-      cell.ramp = [sample];
-    } else if (cell.ramp.at(-1) !== sample) {
-      cell.ramp.push(sample);
-      if (cell.ramp.length > 128) {
-        // A steady smooth gradient must not consume unbounded memory.
-        // Treat a long unresolved ramp as a transition conservatively.
-        cell.times.push(now);
-        cell.ramp = [sample];
+  // Sum whole indicator bounds even for a partial intersection. A window
+  // covering a set can move its top and left edges up to the first such
+  // bottom/right edge without losing any of them. This bounds all positions.
+  function hazardousArea(boxes) {
+    const limit = 10912;
+    if (boxes.reduce((a,b) => a + b.area,0) < limit) return false;
+    for (const right of new Set(boxes.map(b => b.right))) {
+      const column = boxes.filter(b => b.right >= right && b.left < right+341);
+      if (column.reduce((a,b) => a+b.area,0) < limit) continue;
+      const changes = [];
+      for (const b of column) {
+        changes.push([b.top-256,b.area], [b.bottom,-b.area]);
+      }
+      changes.sort(([a,x],[b,y]) => a-b || x-y);
+      let total = 0;
+      for (const [,area] of changes) {
+        total += area;
+        if (total >= limit) return true;
       }
     }
-    return cell.times.length;
+    return false;
+  }
+  function bounds(node, i, count) {
+    const {left,top,width,height} = node.getBoundingClientRect();
+    if (![left,top,width,height].every(Number.isFinite) || width<=0 || height<=0) {
+      throw Error('Preview dimensions unavailable');
+    }
+    const step = width/count;
+    return {left:left+i*step, right:left+(i+1)*step, top, bottom:top+height, area:step*height};
   }
 
   function guard() {
@@ -47,53 +81,63 @@ const visuals = (() => {
     let blockedUntil = 0;
     function inspect(surfaces, now, eligible) {
       const pending = new Map();
-      for (const {key, rgb} of surfaces) {
+      for (const item of surfaces) {
+        const {key,rgb} = item;
         if (!tracks.has(key)) tracks.set(key, []);
         const cells = tracks.get(key);
-        for (let i = 0; i < rgb.length; i += 3) {
-          const cell = cells[i/3] ||= {ramp:[neutral], times:[], code:-1, shown:neutral};
+        for (let i=0; i<rgb.length; i+=3) {
+          const cell = cells[i/3] ||= {shown:track(), candidate:track(), code:-1};
           const code = rgb[i]*65536 + rgb[i+1]*256 + rgb[i+2];
           if (cell.code !== code) {
             cell.sample = color(rgb[i], rgb[i+1], rgb[i+2]);
             cell.code = code;
           }
+          cell.box = () => item.bounds(i/3);
           pending.set(cell,cell.sample);
         }
       }
-      // Observe incoming changes even under the outline. Never discard a
-      // displayed transition when a control, source or page changes.
-      let hazard = false;
+      const hot = [];
       for (const cells of tracks.values()) {
         for (const cell of cells) {
           const next = pending.get(cell) || neutral;
-          cell.candidate ||= {times:[], ramp:[neutral]};
-          if (observe(cell.candidate,next,now) >= 6) hazard = true;
-          cell.times = cell.times.filter(t => now-t < 1000);
-          if (eligible && now >= blockedUntil && cell.times.length >= 5 &&
-              cell.ramp.some(c => transition(c,next))) hazard = true;
+          const candidate = observe(cell.candidate,next,now);
+          // Test a copy before committing. If suppressed, the change actually
+          // shown is the drop to the neutral outline, never the rejected input.
+          const proposed = {...cell.shown, general:[...cell.shown.general], saturated:[...cell.shown.saturated]};
+          const triggered = observe(proposed,next,now);
+          if (candidate || triggered) hot.push(cell);
+          cell.proposed = proposed;
         }
       }
-      if (hazard) blockedUntil = now + 1000;
+      if (hot.length) {
+        // Read the next layout even under a placeholder. This class makes
+        // hidden boxes measurable but invisible, within this synchronous task.
+        document.body.classList.add('preview-layout');
+        try {
+          if (hazardousArea(hot.map(cell => cell.box()))) blockedUntil = now+1000;
+        } finally {
+          document.body.classList.remove('preview-layout');
+        }
+      }
       const allowed = eligible && now >= blockedUntil;
       for (const cells of tracks.values()) {
         for (const cell of cells) {
-          cell.shown = allowed && pending.get(cell) || neutral;
-          observe(cell, cell.shown, now);
+          if (allowed) cell.shown = cell.proposed;
+          else observe(cell.shown,neutral,now);
         }
       }
       return now < blockedUntil;
     }
     return inspect;
   }
-
   let inspect, failed = false;
   try { inspect = guard(); } catch { failed = true; }
-  let hidden = false, tail = 0, extension, staticKey;
+  let hidden = false, tail = 0, flashing = false, extension, staticKey;
   const bytes = (rgb, n) => Array.isArray(rgb) && rgb.length === n &&
     rgb.every(x => Number.isInteger(x) && x >= 0 && x <= 255);
   function band(key, canvas, rgb) {
     return {
-      key, rgb, clear() {
+      key, rgb, bounds:i => bounds(canvas, i, rgb.length/3), clear() {
         canvas.hidden = true;
         if (canvas.width) canvas.width = 0;
       },
@@ -131,8 +175,17 @@ const visuals = (() => {
     const look = desk.view === 'look';
     const reduced = motion.matches;
     const live = m.online && !document.hidden;
-    if (m.calibration || d?.strobe_hz > 0) tail = now + Math.max(200, Number.isFinite(delay) ? delay : 500);
-    const blocked = now < tail || m.calibration || d?.strobe_hz > 0;
+    // A quiet receipt starts the delayed tail and then one full clear
+    // second. Pod frames, local controls and outages cannot advance it.
+    if (reason === 'snapshot') {
+      const trigger = m.calibration || d.strobe_hz > 0;
+      if (trigger || flashing) {
+        const buffer = Math.max(200, Number.isFinite(delay) ? delay : 500);
+        tail = Math.max(tail, now + buffer + 1000);
+      }
+      flashing = trigger;
+    }
+    const blocked = flashing || now < tail;
     const strip = band('strip',byId(look ? 'look-canvas' : 'strip-canvas'),valid ? sample : []);
     const surfaces = valid && (stage || look) ? [strip] : [];
     const extra = extension?.samples(m,reason) || [];
@@ -187,5 +240,5 @@ const visuals = (() => {
     staticKey = null;
     paint(desk.model,'motion');
   });
-  return {paint, bytes, band, extend(service) { extension = service; }};
+  return {paint, bytes, band, bounds, extend(service) { extension = service; }};
 })();

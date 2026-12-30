@@ -9,7 +9,7 @@ VIEWS = (
 # Classic scripts share a single scope. Keep declarations before startup.
 SCRIPTS = (
     "state.js", "preview.js", "controls.js", "idle.js", "settings.js",
-    "output.js", "patterns.js", "remote.js", "health.js", "stage.js", "stream.js",
+    "output.js", "patterns.js", "remote.js", "health.js", "pod.js", "stage.js", "stream.js",
 )
 FILES = ("page.html", "dashboard.css", *VIEWS, *SCRIPTS)
 

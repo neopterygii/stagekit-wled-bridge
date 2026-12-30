@@ -124,9 +124,9 @@ p,small,summary,li,dt,dd,.stop,.panel,button,a{overflow-wrap:anywhere}
 nav a{min-width:44px}
 #strip-canvas{height:100%}
 
-.mark{font-size:.95em;line-height:1}
+.mark{line-height:1}
 .mark.paused,.mark.signal_lost,.mark.unknown{background:var(--warn)}
-.mark:not(.playing):not(.paused):not(.test):not(.signal_lost):not(.unknown){background:var(--dim)}
+.mark:not(.play):not(.paused):not(.test):not(.signal_lost):not(.unknown){background:var(--dim)}
 .group-title,.section-label{font-weight:600;margin-block:12px}
 .ctl-head,.toggle-item,.btn-grid,.bpm-control{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .ctl-head{justify-content:space-between}
@@ -155,3 +155,80 @@ nav a:focus-visible{outline-offset:-4px}
   nav{position:static;flex-wrap:wrap;background:none}
   body{padding-bottom:0}
 }
+
+.track{position:relative}
+#strip-canvas{border-radius:3px}
+#strip[aria-hidden=true]+.ruler{visibility:hidden}
+#strip-note,#delay{overflow-wrap:anywhere}
+#strip-note{flex:1 1 9rem}
+#delay{white-space:normal}
+#facts dd{overflow-wrap:anywhere}
+.report{white-space:pre-line}
+.kit{align-self:start}
+.dial{width:100%;max-width:268px;aspect-ratio:1;display:grid;place-items:center}
+.dial:has([hidden]){border:1px dashed var(--line);border-radius:50%}
+.kitdata b{font-weight:600}
+#pod{height:auto;min-width:0}
+#zones{margin-bottom:1rem}
+.zone{display:grid;grid-template-columns:4.5em repeat(8,minmax(0,1fr)) max-content;align-items:center;gap:4px;font-size:.8rem;margin:6px 0}
+.zone span{text-align:center;border-radius:4px;padding:4px 0;color:var(--dim)}
+.zone span.set{border:1px solid var(--dim);padding:3px 0;color:white;text-shadow:0 0 2px black}
+.zone code{font:inherit;font-family:var(--mono);white-space:nowrap;justify-self:end}
+#bands>div{display:grid;grid-template-columns:1fr auto;gap:4px 8px;margin-block:10px}
+#bands canvas{grid-column:1/-1;height:16px;background:var(--bg);border-radius:4px}
+#path small{display:block;font-weight:400}
+#healthLink{min-width:44px}
+#alarm .text,.error,.alert h2{color:var(--red)}
+.warn h2{color:var(--warn)}
+.log,#anomaly-open,#build-info,#health .panel p,#activity-log{white-space:pre-line;overflow-wrap:anywhere}
+#health .panel p{max-width:100%;line-height:1.6}
+#health h3{margin-block:20px 5px;font-size:1rem;color:var(--lime)}
+#health details>summary{overflow-wrap:anywhere}
+#health .panel,#activity{margin-top:16px}
+#health #anomaly-open{color:var(--ink)}
+#anomaly-today,#history-status{margin-top:16px}
+.log{max-height:30rem;overflow:auto;font: .87rem/1.6 var(--mono);margin-top:8px}
+#activity .log{margin-bottom:10px}
+#activity summary{font-size:1.1rem;color:var(--ink)}
+#new-items,#more-history{margin-top:12px}
+.extra{margin-top:18px}
+#details p:empty{display:none}
+@media(max-width:51.25rem){
+  .dial{max-width:210px;width:55%}
+  #pod{width:100%;max-width:none}
+  #facts>div:last-child{display:none}
+}
+@media(max-width:40rem){
+  .dial{max-width:134px}
+  .kitdata{max-width:43%}
+  .zone{grid-template-columns:repeat(8,1fr)}
+  .zone b{grid-column:1/5}
+  .zone code{grid-area:1/5/2/9}
+  .panelHead{flex-wrap:wrap}
+  .left .panelHead>div{flex:1 1 8rem}
+  .path dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .path dl>div+div{padding:0;border-left:0}
+  .facts{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+
+.dial [hidden]{display:none!important}
+.preview-layout :is(#pod,#zones,#bands,canvas)[hidden]{display:block!important;visibility:hidden!important}
+.log{scrollbar-gutter:stable}
+.log:empty{display:none}
+#health .panel p{border-left:2px solid var(--line);padding-left:14px}
+#health .panel h2{margin-bottom:14px}
+#health .panel.alert{border-color:var(--red)}
+#health .panel.warn{border-color:var(--warn)}
+#health .panel+.panel{margin-top:16px}
+.activity p{margin-top:10px}
+#context,#diagnostic,#logic,#activity p,#bands small{color:var(--dim)}
+#strip,#strip-canvas{box-sizing:border-box}
+#strip[aria-hidden=true]{border-style:dashed}
+#look-canvas{min-width:0}
+#layer-wash{max-width:100%}
+#bands>div{grid-template-columns:minmax(0,1fr) minmax(0,auto)}
+#bands small{overflow-wrap:anywhere;text-align:right}
+.layout-grid,.mainGrid{align-items:start}
+#stage>.mainGrid{align-items:stretch}
+#cue{overflow-wrap:anywhere}
+#strip-canvas{image-rendering:pixelated}

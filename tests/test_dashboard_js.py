@@ -283,16 +283,16 @@ def test_strip_preview_is_painted_only_while_live(page):
 def test_health_card_lists_the_open_warning_escaped(page):
     live = page["live"]
     assert "warn" in live["anomaly-card"]["cls"].split()
-    assert "wled_slow_http" in live["anomaly-open"]["html"]
-    assert "&lt;to&gt;" in live["anomaly-open"]["html"]
+    assert "wled_slow_http" in live["anomaly-open"]["text"]
+    assert "<to>" in live["anomaly-open"]["text"]
     assert "<to>" not in live["anomaly-open"]["html"]
-    assert "bridge_start" in live["anomaly-recent"]["html"]
+    assert "bridge_start" in live["anomaly-recent"]["text"]
 
 
 def test_older_bridge_payload_does_not_break_the_page(page, older_page):
-    """No `version` and no `anomalies`: the Health card says detection is off."""
-    assert "Anomaly detection is off" in page["older"]["anomaly-state"]["html"]
-    assert "Anomaly detection is off" in older_page["older"]["anomaly-state"]["html"]
+    """An absent status block cannot prove detection is disabled."""
+    assert "Detection unavailable" in page["older"]["anomaly-state"]["text"]
+    assert "Detection unavailable" in older_page["older"]["anomaly-state"]["text"]
     assert older_page["older"]["build-label"]["text"] == ""
     assert older_page["bare"]["build-label"]["text"] == BUILD_INFO["label"]
 
@@ -598,3 +598,259 @@ def test_native_then_capped_retry_and_no_status_on_open(tmp_path):
         assert len(s[str(i)]["sources"]) == i+1
     assert len(s["success"]["sources"]) == 6
     assert s["success"]["elements"]["conn"]["text"] == "Playing"
+
+
+
+@needs_node
+def test_same_cue_loss_and_release(tmp_path):
+    data = playing()
+    data.update(cue="WARM_AUTOMATIC", cue_id=26)
+    gone = dict(data, connected=False, cue_held=True, game_state=dict(
+        data["game_state"], connected=False, state="signal_lost", packet_age_ms=3000))
+    s = scenario(tmp_path, [push(data, "song"), push(gone, "loss"),
+                            push(dict(gone, cue_held=False), "released"), push(data, "return")])
+    for name in ("song", "return"):
+        el = s[name]["elements"]
+        assert el["cue"]["text"] == "Warm Automatic"
+        assert el["held"]["hidden"]
+        assert el["section"]["text"] == "Chorus"
+    assert not s["loss"]["elements"]["held"]["hidden"]
+    assert s["loss"]["elements"]["cue"]["text"] == "Warm Automatic"
+    for name in ("loss", "released"):
+        assert s[name]["elements"]["section"]["text"] == "—"
+    assert s["released"]["elements"]["cue"]["text"] == "No cue"
+
+
+def masks(now, rows, raw):
+    return dict(stagekit=dict(now_ms=now, events=rows, fog=True), zones_raw=raw)
+
+
+@needs_node
+def test_ordered_pod_chase_and_overlapping_windows(tmp_path):
+    data = playing()
+    rows = [[1000+round(i*1000/12), 1 << (i % 8), 0, 0, 0] for i in range(36)]
+    steps = []
+    elapsed = 0
+    for i in range(34):
+        now = 1000+i*100
+        arrival = now-1000 + [0,40,15,20,5][i % 5]
+        events = [r for r in rows if now-1000 <= r[0] <= now]
+        steps.extend([{"advance": arrival-elapsed}, push(dict(data, **masks(now, events, rows[min(i*12//10,35)][1:])))])
+        elapsed = arrival
+    steps.append({"advance": 250, "save": "end"})
+    s = scenario(tmp_path, steps, trace=["mask-red"])
+    trace = s["end"]["trace"]
+    assert [value for _, _, value in trace if len(value) == 8] == [
+        f"{r[1]:08b}" for r in rows]
+    for (at, _, _), row in zip((item for item in trace if len(item[2]) == 8), rows):
+        assert 200 <= at - (row[0]-1000) < 220
+
+
+@needs_node
+def test_pod_order_and_rollback(tmp_path):
+    a, b = [1, 0, 0, 0], [2, 0, 0, 0]
+    data = playing()
+    rows = [[1000,*a], [1040,*b], [1080,*a]]
+    s = scenario(tmp_path, [
+        push(dict(data, **masks(1100, rows, a))), {"advance": 208, "save": "chase"},
+        push(dict(data, **masks(3000, [[2980,*a]], b)), "gap"),
+        push(dict(data, **masks(800, [[790,*b]], a)), "restart"),
+        {"advance": 300, "save": "late"}, {"event": "error", "save": "error"},
+    ], trace=["mask-red"])
+    assert [v for _, _, v in s["chase"]["trace"] if len(v) == 8] == [
+        "00000001", "00000010", "00000001"]
+    for name, mask in (("gap","00000010"), ("restart","00000001"), ("late","00000001")):
+        assert s[name]["elements"]["mask-red"]["text"] == mask
+    assert s["error"]["elements"]["mask-red"]["text"] == "—"
+
+
+@needs_node
+def test_history_uses_cursor_deduplicates_and_restarts(tmp_path):
+    data = playing()
+    def report(seq):
+        return dict(seq=seq, events=[dict(seq=seq, kind="black_strip", level="WARN",
+                                          msg="<script>alert(1)</script>")]*2)
+    url = "/api/anomalies?since="
+    replies = {url+"0": [{"body": report(10)}, {"body": report(1)}],
+               url+"10": [{"body": report(11)}]}
+    s = scenario(tmp_path, [
+        push(data), {"hash":"#health"}, {"id":"more-history","event":"click","save":"once"},
+        {"id":"more-history","event":"click","save":"twice"},
+        push(dict(data, anomalies=dict(data["anomalies"], seq=0)), "rollback"),
+        {"id":"more-history","event":"click","save":"again"},
+    ], responses=replies)
+    for key, count in (("once",1), ("twice",2), ("rollback",0), ("again",1)):
+        text = s[key]["elements"]["retained"]["text"]
+        assert text.count("<script>") == count
+        assert s[key]["elements"]["retained"]["html"] == ""
+    assert [r["url"] for r in s["again"]["requests"] if "anomalies" in r["url"]] == [
+        url+"0", url+"10", url+"0"]
+
+
+
+@needs_node
+@pytest.mark.parametrize(("width", "layers", "expect_hidden"), [
+    (272, False, False), (273, False, True), (140, True, True), (0, False, True),
+])
+def test_area_across_visible_bands(tmp_path, width, layers, expect_hidden):
+    snap = playing()
+    steps = []
+    expanded = ["details", "layers"] if layers else []
+    for i in range(7):
+        rgb = [255 if i % 2 else 0]*3
+        sample = dict(cells=1, source="live", strip=rgb,
+                      layers=[dict(name="wash", active=True, rgb=rgb)])
+        steps.extend([push(dict(snap, preview=sample)), {"advance": 100, "save": str(i)}])
+    rect = dict(left=10, top=0, width=width, height=40)
+    states = scenario(tmp_path, steps, expanded=expanded, rects={
+        "strip-canvas": rect, "layer-wash": dict(rect, top=70)})
+    if width:
+        assert not states["5"]["elements"]["strip-canvas"]["hidden"]
+    assert states["6"]["elements"]["strip-canvas"]["hidden"] == expect_hidden
+
+
+@needs_node
+def test_smooth_ramp_and_small_chase_stay_live(tmp_path):
+    snap = playing()
+    steps = []
+    for i in range(10):
+        rgb = [round(255*(i/9)**.45)] * 3
+        for bit in range(8):
+            rgb.extend([255 if bit == i%8 else 0,0,0])
+        sample = dict(cells=9, source="live", strip=rgb)
+        steps.extend([push(dict(snap, preview=sample)), {"advance": 100, "save": str(i)}])
+    states = scenario(tmp_path, steps)
+    assert all(not state["elements"]["strip-canvas"]["hidden"] for state in states.values())
+
+
+
+@needs_node
+def test_ddp_error_delta_reset_and_incomplete_checks(tmp_path):
+    data = playing()
+    def sample(count):
+        r = dict(data["render"])
+        r["ddp"] = dict(r["ddp"], send_errors=count, send_us_avg=0, send_us_max=0)
+        return dict(data, render=r, anomalies=dict(data["anomalies"], errors=2, open=[]))
+    s = scenario(tmp_path, [push(sample(10)), push(sample(18), "bad"), push(sample(5), "reset"),
+                            push(dict(data, render={"alive": False, "fatal_error":"failed"}), "dead")])
+    el = s["bad"]["elements"]
+    assert el["send"]["text"] == "Send errors"
+    assert "8" in el["network"]["text"] and "18" in el["network"]["text"]
+    assert "No send timing yet" in el["network"]["text"]
+    assert "Checks incomplete" in el["anomaly-open"]["text"]
+    assert "New errors 0" in s["reset"]["elements"]["network"]["text"]
+    assert s["dead"]["elements"]["strip-canvas"]["hidden"]
+    assert s["dead"]["elements"]["send"]["text"] == "Renderer stopped"
+
+
+@needs_node
+def test_history_absence_retry_and_generation(tmp_path):
+    data = playing()
+    data.pop("anomalies")
+    press = {"id":"more-history", "event":"click"}
+    replies = {"/api/anomalies?since=0": [
+        {"delay":500, "body":{"seq":1, "events":[{"seq":1, "msg":"stale"}]}},
+        {"raw":"{"}, {"status":404}]}
+    s = scenario(tmp_path, [
+        push(data), press, {"event":"error"}, push(data), {"advance":600,"save":"stale"},
+        dict(press, save="retry"), dict(press, save="off"),
+    ], responses=replies)
+    assert not s["stale"]["elements"]["retained"]["text"]
+    assert s["retry"]["elements"]["more-history"]["text"] == "Retry"
+    assert "Detection off" in s["off"]["elements"]["anomaly-state"]["text"]
+    assert s["off"]["elements"]["more-history"]["disabled"]
+
+
+@needs_node
+def test_strobe_calibration_tail_strip_and_look(tmp_path):
+    data = playing()
+    data["settings"]["output_delay_ms"] = 400
+    blink = dict(data, strobe_hz=8)
+    flash = dict(data, settings=dict(data["settings"], effects={"calibration": True}))
+    s = scenario(tmp_path, [
+        push(data), push(blink, "strobe"), {"advance": 100}, push(data, "off"),
+        {"advance": 400}, push(data, "tail"), {"advance": 999}, push(data, "early"),
+        {"advance": 1}, push(data, "clear"), {"hash": "#look"}, push(flash, "calibration"),
+        {"advance": 100}, push(data, "stopping"), {"advance": 1399}, push(data, "waiting"),
+        {"advance": 1}, push(data, "back"),
+    ])
+    for key in ("strobe", "off", "tail", "early", "calibration", "stopping", "waiting"):
+        e = s[key]["elements"]
+        assert e["strip-canvas"]["hidden"] and e["look-canvas"]["hidden"]
+        assert e["pod"]["hidden"]
+    assert not s["clear"]["elements"]["strip-canvas"]["hidden"]
+    assert not s["back"]["elements"]["look-canvas"]["hidden"]
+
+
+@needs_node
+def test_cross_view_and_reconnect_cannot_bypass_the_guard(tmp_path):
+    data = playing()
+    steps = []
+    for i in range(7):
+        frame = dict(cells=1, source="live", strip=[255 if i%2 else 0]*3)
+        steps.extend([push(dict(data,preview=frame)), {"advance":80}])
+    steps.extend([{"id":"visuals","event":"click"}, {"hash":"#look"},
+                  {"id":"lookVisuals","event":"click","save":"show"}, {"event":"error"},
+                  push(data), {"reduced":True},
+                  {"id":"refreshLook","event":"click","save":"manual"}])
+    s = scenario(tmp_path,steps)
+    for key in ("show","manual"):
+        e = s[key]["elements"]
+        assert e["look-canvas"]["hidden"]
+        assert "Rapid changes" in e["lookSource"]["text"]
+
+
+@needs_node
+def test_pattern_fallback_and_static_refresh(tmp_path):
+    data = playing()
+    first, last = [3,0,0,0], [4,0,0,0]
+    changed = dict(data, **masks(1200, [[1190,*last]], last))
+    s = scenario(tmp_path, [
+        push(dict(data, zones_raw=first, stagekit=None),"first"),
+        {"reduced":True}, push(changed), {"advance":400,"save":"locked"},
+        {"id":"refreshStage","event":"click","save":"fresh"},
+        {"id":"visuals","event":"click","save":"hidden"},
+    ])
+    for key in ("first","locked"):
+        assert s[key]["elements"]["mask-red"]["text"] == "00000011"
+    assert s["fresh"]["elements"]["mask-red"]["text"] == "00000100"
+    assert s["hidden"]["elements"]["pod"]["attrs"]["aria-hidden"] == "true"
+
+
+@needs_node
+def test_preview_throws_or_lacks_protection(tmp_path):
+    for replacement in ("null", "() => { throw Error('guard failed') }"):
+        script = page_scripts()[0].replace("inspect = guard();", "inspect = " + replacement + ";")
+        assert script != page_scripts()[0]
+        result = _run(tmp_path, script=script, steps=[push(playing(),"end")])
+        assert result.returncode == 0, result.stderr
+        el = json.loads(result.stdout)["end"]["elements"]
+        assert el["strip-canvas"]["hidden"]
+        assert el["pod"]["attrs"]["aria-hidden"] == "true"
+        assert el["conn"]["text"] == "Playing"
+
+
+@needs_node
+def test_every_detector_has_a_title_and_explanation(tmp_path):
+    from anomalies import KINDS
+
+    data = playing()
+    steps = []
+    for kind, (level, cls, _) in KINDS.items():
+        event = dict(kind=kind, level=level, cls=cls, msg="Observation")
+        feed = dict(data["anomalies"], open=[event], today=dict(alerts=1, warnings=1))
+        steps.append(push(dict(data, anomalies=feed), kind))
+    steps.append(push(dict(data, anomalies=dict(data["anomalies"], open=[dict(
+        kind="future_problem", level="WARN", cls="bridge")])), "future"))
+    s = scenario(tmp_path, steps)
+    for kind in KINDS:
+        el = s[kind]["elements"]
+        title = el["problem"]["text"]
+        assert title == el["anomaly-state"]["text"]
+        assert title and title != kind.replace("_", " ").title()
+        details = el["anomaly-open"]["text"].splitlines()
+        assert any(line.endswith(".") and len(line.split()) >= 4 for line in details[1:-1])
+        assert kind in el["anomaly-open"]["text"]
+        assert "1 alert · 1 warning" in el["anomaly-today"]["text"]
+    assert s["parser_garbage"]["elements"]["problem"]["text"] == "Unreadable game data"
+    assert s["future"]["elements"]["problem"]["text"] == "Future Problem"

@@ -1,20 +1,33 @@
 <section id="health" class="sub" hidden>
 <div class="row subhead"><a class="text" href="#stage"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Back to Stage</a><small id="health-summary" class="crumb"></small></div>
 <h1 id="health-heading" tabindex="-1">Health</h1>
-<!-- ═══ STATUS: what is happening now ═══ -->
-<div class="card health-card" id="anomaly-card">
-  <div class="health-head">
-    <div class="label">Health</div>
-    <div class="health-today" id="anomaly-today"></div>
-  </div>
-  <div class="health-state" id="anomaly-state"><span class="status-dot off"></span>waiting for the bridge&hellip;</div>
-  <div id="anomaly-open"></div>
-  <details class="health-more" id="anomaly-details">
-    <summary>Tonight&rsquo;s log</summary>
-    <div class="health-recent" id="anomaly-recent"></div>
-    <div class="health-note">Each new problem saves the 30&nbsp;s of YARG datagrams before it as a
-      replayable capture under <code>captures/anomalies/</code>. WARN items are heuristics: they mean
-      &ldquo;this looked unintended&rdquo;, not &ldquo;this is a bug&rdquo;.</div>
-  </details>
+<div class="mainGrid">
+<div>
+<section class="panel" id="anomaly-card">
+  <h2 id="anomaly-state"></h2>
+  <p id="anomaly-open"></p>
+  <p id="anomaly-today" class="mono"></p>
+</section>
+<section class="panel">
+  <h2>Signal path</h2>
+  <h3>YARG</h3><p id="packets"></p>
+  <h3>Renderer</h3><p id="timing"></p>
+  <h3>DDP</h3><p id="network"></p>
+  <h3>WLED</h3><p id="timers"></p>
+</section>
 </div>
-<details><summary id="build-label">Build</summary></details></section>
+<div>
+<section class="panel">
+  <h2>Recent episodes</h2>
+  <p id="anomaly-recent" class="log"></p>
+  <button id="more-history">More history</button>
+  <p id="history-status" role="status"></p>
+  <p id="retained" class="log"></p>
+</section>
+<section class="panel">
+  <h2>Build</h2>
+  <details><summary id="build-label"></summary><p id="build-info"></p></details>
+</section>
+</div>
+</div>
+</section>

@@ -12,13 +12,62 @@
 <div class="panelHead"><div><div class="label" id="cueLabel">Lighting cue</div><h2><span id="cue"></span><span id="held" hidden>HELD</span></h2></div>
 <button class="text visuals" id="visuals"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14m8-14v14"/></svg>Hide visuals</button></div>
 <figure class="sample">
-<div class="track" id="strip" role="group" aria-label="Outgoing strip sample"><canvas id="strip-canvas" width="60" height="1" hidden></canvas></div><span class="ruler"></span>
+<div class="track" id="strip" role="group" aria-label="Outgoing strip sample"><canvas id="strip-canvas" role="img" width="60" height="1" hidden></canvas></div><span class="ruler"></span>
 <figcaption class="row"><span id="strip-note">Outgoing sample</span><span id="delay">Delay 0 ms</span></figcaption>
 <button class="refresh" id="refreshStage" hidden>Refresh sample</button>
 </figure>
 </div>
-<dl class="facts" id="facts"></dl>
+<dl class="facts" id="facts">
+  <div><dt id="section-term">Section</dt><dd id="section"></dd></div>
+  <div><dt id="tempo-term">Tempo</dt><dd id="tempo"></dd></div>
+  <div id="star-group"><dt>Star power</dt><dd id="star"></dd></div>
+  <div id="spotlight-group"><dt>Spotlight</dt><dd id="spotlight"></dd></div>
+</dl>
+<details class="extra" id="details">
+  <summary>Signal details</summary>
+  <p id="context"></p><p id="diagnostic"></p>
+  <div id="zones" aria-label="Red, green, blue and yellow masks. Bit zero first. Binary values high bit first."></div>
+  <details id="layers">
+    <summary>Effect layers</summary>
+    <p>Intermediate contributions can lead the outgoing sample.</p>
+    <div id="bands"></div>
+  </details>
+</details>
 </div>
-<div class="panel kit"><h2>Stage Kit</h2><p id="kitdata"></p></div>
+<div class="panel kit">
+  <div class="row"><h2>Stage Kit</h2><small id="logic"></small></div>
+  <div class="podBody">
+    <div class="dial">
+      <svg id="pod" viewBox="-172 -172 344 344" role="img" aria-label="Stage Kit pod" hidden>
+        <circle r="148" fill="#0e1114" stroke="#424b50"/>
+        <circle r="112" fill="none" stroke="#2c3438"/>
+        <circle r="79" fill="none" stroke="#2c3438"/>
+        <g id="ticks" stroke="#475055" stroke-width="2"></g>
+        <g id="sk-leds"></g>
+        <circle r="24" fill="none" stroke="#394449"/>
+        <circle r="7" fill="#414b50"/>
+      </svg>
+    </div>
+    <div class="kitdata">
+      <div><span>Strobe</span><b id="strobe"></b></div>
+      <div><span>Fog</span><b id="fog"></b></div>
+    </div>
+  </div>
 </div>
+</div>
+<section class="panel path">
+  <div class="panelHead"><h2>Signal path</h2><a class="text status" href="#health" id="healthLink"></a></div>
+  <dl id="path">
+    <div><dt>YARG</dt><dd><b id="inputRate"></b><small id="inputStatus"></small></dd></div>
+    <div><dt>Renderer</dt><dd><b id="target"></b><small id="renderStatus"></small></dd></div>
+    <div><dt>DDP</dt><dd><b id="frames"></b><small id="ddpStatus"></small></dd></div>
+    <div><dt>WLED</dt><dd><b id="device"></b><small id="reply"></small></dd></div>
+  </dl>
+</section>
+<details class="panel activity" id="activity">
+  <summary>Activity</summary>
+  <p>Received in this tab, newest first · sampled about every 100 ms. Short changes may be missed.</p>
+  <button id="new-items" hidden>Show new</button>
+  <p tabindex="0" id="activity-log" class="log"></p>
+</details>
 </section>

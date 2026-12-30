@@ -34,6 +34,7 @@ const html = fs.readFileSync(htmlPath, 'utf8');
 const input = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
 
 const byId = new Map();
+const trace = [];
 const listening = [];
 
 class Target {
@@ -75,7 +76,7 @@ class El extends Target {
     this.options = this.children;
     this.attrs = {};
     this.found = new Map();
-    this.textContent = '';
+    this._text = '';
     this.value = '50';
     this.checked = false;
     this.disabled = false;
@@ -89,6 +90,11 @@ class El extends Target {
     this.lit = null;      // pixels with colour in the last putImageData
     this._html = '';
     this._id = '';
+  }
+  get textContent() { return this._text; }
+  set textContent(value) {
+    this._text = String(value);
+    if (input.trace?.includes(this.id)) trace.push([clock,this.id,this._text]);
   }
   get id() { return this._id; }
   set id(v) { this._id = v; byId.set(v, this); }
@@ -149,7 +155,12 @@ class El extends Target {
       },
     };
   }
-  getBoundingClientRect() { return { left: 0, top: 0, width: 300, height: 20 }; }
+  getBoundingClientRect() {
+    const rect = input.rects?.[this.id];
+    if (rect) return rect;
+    if (this.tagName === 'CANVAS') return {left:0, top:0, width:600, height:64};
+    return {left:0, top:0, width:16, height:16};
+  }
 }
 
 const root = new El('html');
@@ -173,6 +184,7 @@ for (const m of html.replace(/<script>[\s\S]*?<\/script>/g, '').matchAll(/<(\w+)
   const el = new El(m[1]);
   if (id) el.id = id[1];
   if (/\shidden\b/.test(m[0])) el.hidden = true;
+  if (input.expanded?.includes(el.id)) el.open = true;
   if (m[0].includes('class="')) el.className = m[0].match(/class="([^"]*)"/)[1];
   for (const [, key, value] of m[0].matchAll(/ data-(\w+)="([^"]*)"/g)) el.dataset[key] = value;
   for (const [, type, code] of m[0].matchAll(/\son(\w+)="([^"]+)"/g)) {
@@ -263,7 +275,7 @@ class EventSource extends Target {
 
 const motion = Object.assign(new Target(), {matches: !!input.reduced});
 const sandbox = Object.assign(new Target(), {
-  console, Math, JSON, Date: ClockDate, Promise, document, fetch, EventSource,
+  console, Math, JSON, Date: ClockDate, Promise, AbortController, document, fetch, EventSource,
   performance: { now: () => clock },
   location: {hash: input.hash || ''}, matchMedia: () => motion, scrollTo() {},
   requestAnimationFrame: fn => schedule(() => fn(clock), 16 - clock % 16),
@@ -324,7 +336,7 @@ async function scenario() {
     await settle();
     if (step.save) {
       result[step.save] = {
-        now: clock, elements: dump(), focus: document.activeElement.id, hidden: document.hidden,
+        now: clock, elements: dump(), trace: trace.slice(), focus: document.activeElement.id, hidden: document.hidden,
         requests: requests.slice(), sources: sources.map(({ url, readyState }) => ({ url, readyState })),
       };
     }
