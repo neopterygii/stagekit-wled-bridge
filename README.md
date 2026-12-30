@@ -350,6 +350,32 @@ starting. The check uses the saved alignment and leaves settings intact.
 “Output unavailable” means the bridge could not start or sustain the check.
 Delayed frames can still appear after Stop.
 
+**Start band check** uses the same wake-up, alignment and Stop controls.
+It holds Verse at 120 BPM for 12 seconds. Watch for brief note flashes
+as the camera and spotlight move through Drums, Guitar, Bass, Keys, Vocals,
+then Drums and Vocals together. Each part has two seconds. Its note or
+voice starts one second into the turn and clears half a second later.
+Try a pass with **Band layout** on and another with it off. The check uses
+your current look and leaves settings intact. With Note Accents, Vocal
+Ribbon, Performer Highlight and Camera Cuts disabled, you'll see Verse alone.
+
+Send `{"action":"band_check"}` to `POST /api/test` to start, or
+`{"action":"stop"}` to end early. Both checks return HTTP 409 while YARG,
+another test, strobe or calibration is active. During a check, pattern,
+tempo, strobe and check requests return 409. A settings update enabling
+calibration also returns 409 before applying any edits. To switch the layout
+live, send `{"effects":{"band_layout":true}}` to `POST /api/settings` or use
+`false` to switch it off.
+
+`GET /api/status` and `/events` advertise `band_check_supported: true`.
+During the check, `test_pattern` is `band_check` and the `band_check` object
+starts as `{"phase":"starting","turn":null,"part":null}`. When the bridge
+sends the first beat of a turn, `phase` becomes `running`, `turn` is 1–6 and
+`part` is `drums`, `guitar`, `bass`, `keys`, `vocals` or `drums_vocals`, in order.
+Progress precedes any configured output delay. When the check ends, the
+object disappears. Read `test_ended` for `band_complete` (finished), `yarg`
+(sender takeover), `unavailable` (output or timing failure) or `""` (Stop).
+
 ## YARG Setup
 
 In YARG, enable the UDP data stream:
