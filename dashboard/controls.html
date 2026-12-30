@@ -1,10 +1,16 @@
-<!-- ═══ CONTROLS: what you can change ═══ -->
-<h2 class="band">Controls</h2>
-<div class="control-grid">
-  <div class="card">
+<section id="look" class="sub" hidden>
+<div class="row subhead"><a class="text" href="#stage"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Back to Stage</a><small id="look-summary" class="crumb"></small></div>
+<h1 id="look-heading" tabindex="-1">Look</h1>
+<div class="panel">
+<canvas id="look-canvas" class="track" width="60" height="1" role="img" aria-label="Outgoing sample" hidden></canvas>
+<div class="row previewLine"><small id="lookSource"></small><button class="text visuals" id="lookVisuals">Hide visuals</button></div>
+<button class="refresh" id="refreshLook" hidden>Refresh sample</button>
+</div>
+<fieldset disabled id="look-fields"><div class="control-grid">
+  <div class="panel">
     <div class="group-title">Look</div>
     <div class="ctl" id="brightness-card">
-      <div class="ctl-head"><span class="label">Brightness</span><span class="ctl-val" id="brightness-pct">100%</span></div>
+      <div class="ctl-head"><label class="label" for="brightness-slider">Brightness</label><span class="ctl-val" id="brightness-pct">100%</span></div>
       <input type="range" id="brightness-slider" min="0" max="255" value="255" step="1">
     </div>
     <div class="ctl" id="palette-card">
@@ -25,29 +31,7 @@
     </div>
   </div>
 
-  <div class="card">
-    <div class="group-title">Timing &amp; output</div>
-    <div class="ctl" id="cue-fade-card"
-         title="How long a cue change is blended against the previous frame. This is the largest latency term in the pipeline — 250 ms was the old value and cost ~120 ms per cue change. Cues YARG names 'fast' (blackout/flare/strobe/frenzy) always snap, and the 'slow' ones always take 250 ms, whatever this is set to.">
-      <div class="ctl-head"><span class="label">Cue Fade</span><span class="ctl-val" id="cue-fade-ms">120 ms</span></div>
-      <input type="range" id="cue-fade-slider" min="0" max="250" value="120" step="5">
-    </div>
-    <div class="ctl" id="output-delay-card"
-         title="Holds every frame this long before it is sent, to line the strip up with the game's picture and sound. It can only make the light later. Leave it at 0 unless the strip is visibly early: turn on Calibration Flash under Effects, play a song, and raise this until the flash lands on the beat.">
-      <div class="ctl-head"><span class="label">Output Delay (ms)</span><span class="ctl-val" id="output-delay-ms">0 ms</span></div>
-      <input type="range" id="output-delay-slider" min="0" max="500" value="0" step="5">
-    </div>
-    <div class="ctl" id="fps-card">
-      <div class="ctl-head"><span class="label">Target FPS</span><span class="ctl-val" id="fps-val">40</span></div>
-      <div class="btn-grid" id="fps-btns"></div>
-    </div>
-    <div class="ctl" id="direction-card">
-      <div class="ctl-head"><span class="label">LED Direction</span><span class="ctl-val" id="direction-val">Normal</span></div>
-      <button class="test-btn" id="btn-direction" onclick="toggleDirection()" style="font-size:0.75rem">Reverse</button>
-    </div>
-  </div>
-
-  <div class="card">
+  <div class="panel">
     <div class="group-title">Venue response</div>
     <div class="ctl" id="venue-intensity-card">
       <div class="ctl-head"><span class="label">Venue Sparkle</span><span class="ctl-val" id="venue-intensity-pct">100%</span></div>
@@ -61,13 +45,13 @@
 </div>
 
 <h3 style="margin:1rem 0 0.5rem">Effect Layers</h3>
-<div class="test-panel">
+<div class="panel">
   <div class="section-label">Reactivity Toggles</div>
   <div class="toggle-grid" id="effect-toggles"></div>
 </div>
 
 <h3 style="margin:1rem 0 0.5rem">Idle Look</h3>
-<div class="test-panel" id="idle-panel">
+<div class="panel" id="idle-panel">
   <div class="section-label">What this strip shows when the bridge owns it but is not sending</div>
   <div class="idle-grid">
     <label class="idle-field"><span>Mode</span>
@@ -93,3 +77,4 @@
   </div>
   <div class="strip-note" id="idle-note"></div>
 </div>
+</fieldset></section>

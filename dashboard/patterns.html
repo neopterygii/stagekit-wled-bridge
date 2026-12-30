@@ -1,3 +1,7 @@
+<section id="check" class="sub" hidden>
+<div class="row subhead"><a class="text" href="#stage"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Back to Stage</a><small id="check-summary" class="crumb"></small></div>
+<h1 id="check-heading" tabindex="-1">Check</h1><fieldset disabled id="remote">
+<div class="mainGrid"><div class="panel">
 <h3 style="margin:1rem 0 0.5rem">Test Patterns</h3>
 <div class="test-panel">
   <div class="section-label">Cues</div>
@@ -45,3 +49,32 @@
   </div>
   <div id="test-note" style="display:none;margin-top:0.5rem;font-size:0.8rem;color:var(--red, #e5484d)"></div>
 </div>
+
+</div><div>
+
+    <div class="panel"><div class="group-title">Timing &amp; output</div>
+    <div class="ctl" id="cue-fade-card"
+         title="How long a cue change is blended against the previous frame. This is the largest latency term in the pipeline — 250 ms was the old value and cost ~120 ms per cue change. Cues YARG names 'fast' (blackout/flare/strobe/frenzy) always snap, and the 'slow' ones always take 250 ms, whatever this is set to.">
+      <div class="ctl-head"><span class="label">Cue Fade</span><span class="ctl-val" id="cue-fade-ms">120 ms</span></div>
+      <input type="range" id="cue-fade-slider" min="0" max="250" value="120" step="5">
+    </div>
+    <div class="ctl" id="output-delay-card"
+         title="Holds every frame this long before it is sent, to line the strip up with the game's picture and sound. It can only make the light later. Leave it at 0 unless the strip is visibly early: turn on Calibration Flash under Effects, play a song, and raise this until the flash lands on the beat.">
+      <div class="ctl-head"><span class="label">Output Delay (ms)</span><span class="ctl-val" id="output-delay-ms">0 ms</span></div>
+      <input type="range" id="output-delay-slider" min="0" max="500" value="0" step="5">
+    </div>
+    <div class="ctl" id="fps-card">
+      <div class="ctl-head"><span class="label">Target FPS</span><span class="ctl-val" id="fps-val">40</span></div>
+      <div class="btn-grid" id="fps-btns"></div>
+    </div>
+    <div class="ctl" id="direction-card">
+      <div class="ctl-head"><span class="label">LED Direction</span><span class="ctl-val" id="direction-val">Normal</span></div>
+      <button class="test-btn" id="btn-direction" onclick="toggleDirection()" style="font-size:0.75rem">Reverse</button>
+    </div>
+  </div><div class="panel">      <div class="stage" id="power-card">
+        <div class="label">WLED</div>
+        <div class="stat-val"><span class="status-dot off" id="power-dot"></span><span id="power-state">Unknown</span></div>
+        <div class="stat-sub" id="power-timer"></div>
+        <div class="stat-sub" id="wifi-info"></div>
+        <button class="test-btn" id="btn-power" onclick="togglePower()" style="margin-top:0.5rem;font-size:0.75rem">Toggle</button>
+</div></div></div></div></fieldset></section>

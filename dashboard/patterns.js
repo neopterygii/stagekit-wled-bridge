@@ -1,3 +1,4 @@
+let activePattern = "";
 function sendTest(action, extra) {
   const body = { action: action };
   if (extra) Object.assign(body, extra);
