@@ -1,0 +1,16 @@
+<!-- ═══ STATUS: what is happening now ═══ -->
+<div class="card health-card" id="anomaly-card">
+  <div class="health-head">
+    <div class="label">Health</div>
+    <div class="health-today" id="anomaly-today"></div>
+  </div>
+  <div class="health-state" id="anomaly-state"><span class="status-dot off"></span>waiting for the bridge&hellip;</div>
+  <div id="anomaly-open"></div>
+  <details class="health-more" id="anomaly-details">
+    <summary>Tonight&rsquo;s log</summary>
+    <div class="health-recent" id="anomaly-recent"></div>
+    <div class="health-note">Each new problem saves the 30&nbsp;s of YARG datagrams before it as a
+      replayable capture under <code>captures/anomalies/</code>. WARN items are heuristics: they mean
+      &ldquo;this looked unintended&rdquo;, not &ldquo;this is a bug&rdquo;.</div>
+  </details>
+</div>

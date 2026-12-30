@@ -1,0 +1,37 @@
+<h3 style="margin:1rem 0 0.5rem">Stage Kit</h3>
+<div class="card sk-wrap">
+  <svg id="sk-pod" class="sk-pod" viewBox="-150 -150 300 300" role="img"
+       aria-label="Stage Kit pod: the four LED masks laid out as the physical pod">
+    <defs>
+      <filter id="sk-glow" x="-100%" y="-100%" width="300%" height="300%">
+        <feGaussianBlur stdDeviation="4" result="b"/>
+        <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <radialGradient id="sk-haze-grad">
+        <stop offset="0%" stop-color="#c9d1d9" stop-opacity="0.22"/>
+        <stop offset="100%" stop-color="#c9d1d9" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <circle cx="0" cy="0" r="146" fill="none" stroke="#21262d" stroke-width="2"/>
+    <g id="sk-leds"></g>
+    <circle id="sk-strobe" class="sk-strobe" cx="0" cy="0" r="22"><title>strobe</title></circle>
+    <circle id="sk-haze" class="sk-haze" cx="0" cy="0" r="150"/>
+  </svg>
+  <div class="sk-side">
+    <div class="sk-stat"><span class="sk-lamp strobe" id="sk-strobe-lamp"></span>
+      Strobe <span id="sk-strobe-text" style="color:var(--dim)">off</span></div>
+    <div class="sk-stat"><span class="sk-lamp fog" id="sk-fog-lamp"></span>
+      Fog <span id="sk-fog-text" style="color:var(--dim)">off</span></div>
+    <div class="sk-stat" style="color:var(--dim)">Cue <span id="sk-cue" style="color:var(--text)">&mdash;</span></div>
+    <div class="sk-note">The cue engine's four 8-LED masks drawn as the physical pod:
+      blue inner diamond, green pairs, yellow and red alternating round the outer
+      ring, LED&nbsp;0 at the top, clockwise. Every step is replayed about
+      0.2&nbsp;s behind live, so fast chases show each step instead of aliasing
+      against the 10&nbsp;Hz page update. Stage Kit colours, not the palette.
+      The strobe lamp shows the rate, not the exact flash phase.</div>
+  </div>
+  <details class="sk-raw">
+    <summary>Raw zone bitmasks</summary>
+    <div id="zones"></div>
+  </details>
+</div>

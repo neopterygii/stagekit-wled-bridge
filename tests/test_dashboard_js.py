@@ -167,7 +167,34 @@ def test_script_is_valid_javascript(tmp_path):
         assert result.returncode == 0, result.stderr
 
 
-def _run(tmp_path, snapshots: list[tuple[str, dict]], script: str | None = None):
+def test_dashboard_loads_from_an_unrelated_directory(tmp_path):
+    import dashboard
+
+    package = Path(dashboard.__file__).parent
+    for name in dashboard.FILES:
+        assert (package / name).is_file(), name
+    result = subprocess.run(
+        [sys.executable, "-B", "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); import status_server; "
+         "sys.stdout.buffer.write(status_server.STATUS_HTML.encode())", str(package.parent)],
+        cwd=tmp_path, capture_output=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == STATUS_HTML.encode()
+
+
+def test_missing_dashboard_file_stops_startup(tmp_path):
+    import dashboard
+
+    package = tmp_path / "dashboard"
+    shutil.copytree(Path(dashboard.__file__).parent, package)
+    (package / "page.html").unlink()
+    result = subprocess.run([sys.executable, "-B", "-c", "import dashboard"],
+                            cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    assert result.returncode != 0
+    assert "FileNotFoundError" in result.stderr and "page.html" in result.stderr
+
+
+def _run(tmp_path, snapshots=(), script: str | None = None, **scenario):
     (tmp_path / "dashboard.js").write_text(
         page_scripts()[0] if script is None else script, encoding="utf-8")
     (tmp_path / "page.html").write_text(STATUS_HTML, encoding="utf-8")
@@ -175,9 +202,11 @@ def _run(tmp_path, snapshots: list[tuple[str, dict]], script: str | None = None)
     (tmp_path / "input.json").write_text(json.dumps({
         "snapshots": [{"name": name, "data": data} for name, data in snapshots],
         "routes": {"/api/wled": power.capabilities()},
+        **scenario,
     }), encoding="utf-8")
     return subprocess.run(
-        [NODE, str(STUB), str(tmp_path / "dashboard.js"), str(tmp_path / "page.html"),
+        [NODE, "--unhandled-rejections=strict", str(STUB),
+         str(tmp_path / "dashboard.js"), str(tmp_path / "page.html"),
          str(tmp_path / "input.json")],
         capture_output=True, text=True, timeout=60)
 
@@ -297,3 +326,141 @@ def test_the_harness_fails_when_the_script_throws(tmp_path):
     result = _run(tmp_path, [("live", live_snapshot())], script=broken)
     assert result.returncode != 0
     assert "TypeError" in result.stderr
+
+
+@needs_node
+def test_scripted_timers_and_controls(tmp_path):
+    result = _run(tmp_path, steps=[
+        {"source": 0, "event": "open"},
+        {"source": 0, "event": "message", "data": live_snapshot()},
+        {"id": "brightness-slider", "event": "focus"},
+        {"id": "brightness-slider", "event": "input", "value": "24"},
+        {"advance": 79, "save": "editing"},
+        {"id": "brightness-slider", "event": "input", "value": "42"},
+        {"advance": 79, "save": "replaced"},
+        {"advance": 1, "save": "sent"},
+        {"id": "brightness-slider", "event": "blur"},
+        {"id": "btn-power", "event": "click", "save": "toggle"},
+    ])
+    assert result.returncode == 0, result.stderr
+    states = json.loads(result.stdout)
+    for name in ("editing", "replaced"):
+        assert states[name]["focus"] == "brightness-slider"
+        assert [r["url"] for r in states[name]["requests"]] == ["/api/wled"]
+    sent = states["sent"]
+    assert sent["now"] == 159
+    assert sent["elements"]["conn"]["text"] == "Connected"
+    assert len(sent["requests"]) == 2
+    assert sent["requests"][1]["method"] == "POST"
+    assert json.loads(sent["requests"][1]["body"]) == {"brightness": 42}
+    assert states["toggle"]["focus"] == ""
+    assert states["toggle"]["requests"][-1]["url"] == "/api/power"
+
+
+@needs_node
+def test_clock_orders_frames_timers_and_promise_reactions(tmp_path):
+    script = """
+        const label = document.getElementById('conn');
+        const start = Date.now();
+        const mark = x => label.textContent += x;
+        setTimeout(() => mark('last'), 20);
+        setTimeout(() => {
+          mark('first');
+          Promise.resolve().then(() => mark('promise'));
+          setTimeout(() => mark('nested'), 5);
+        }, 5);
+        setTimeout(() => mark('tie'), 5);
+        const id = requestAnimationFrame(() => mark('cancelled'));
+        cancelAnimationFrame(id);
+        requestAnimationFrame(t => mark('frame' + t + '/' + (Date.now() - start)));
+    """
+    result = _run(tmp_path, script=script, steps=[
+        {"advance": 4, "save": "early"}, {"advance": 16, "save": "done"}])
+    assert result.returncode == 0, result.stderr
+    states = json.loads(result.stdout)
+    assert states["early"]["elements"]["conn"]["text"] == ""
+    assert states["done"]["elements"]["conn"]["text"] == "firstpromisetienestedframe16/16last"
+
+
+@needs_node
+def test_fetch_outcomes_including_late_and_malformed_replies(tmp_path):
+    script = """
+        const label = document.getElementById('conn');
+        for (let i = 0; i < 5; i++) {
+          fetch('/write', {method: 'POST', body: String(i)}).then(async r => {
+            try {
+              const body = await r.json();
+              label.textContent += [r.status, r.ok, body.reason].join('/') + ' ';
+            } catch { label.textContent += 'bad-json '; }
+          }, () => label.textContent += 'offline ');
+        }
+    """
+    result = _run(tmp_path, script=script, responses={"/write": [
+        {"delay": 50, "body": {"reason": "late"}},
+        {"reject": "offline"},
+        {"status": 403, "body": {"reason": "refused"}},
+        {"status": 409, "body": {"reason": "busy"}},
+        {"raw": "{"},
+    ]}, steps=[{"save": "early"}, {"advance": 50, "save": "done"}])
+    assert result.returncode == 0, result.stderr
+    states = json.loads(result.stdout)
+    early = "offline 403/false/refused 409/false/busy bad-json "
+    assert states["early"]["elements"]["conn"]["text"] == early
+    assert states["done"]["elements"]["conn"]["text"] == early + "200/true/late "
+    assert [r["body"] for r in states["done"]["requests"]] == list("01234")
+
+
+@needs_node
+def test_visibility_and_event_source_generations(tmp_path):
+    script = """
+        const label = document.getElementById('conn');
+        let stream;
+        function connect() {
+          stream = new EventSource('/feed');
+          stream.onopen = () => label.textContent += 'open ';
+          stream.onmessage = e => label.textContent += e.target === stream ? e.data : 'late ';
+          stream.onerror = e => label.textContent += 'error' + e.target.readyState;
+        }
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) stream.close();
+          else connect();
+        });
+        connect();
+    """
+    result = _run(tmp_path, script=script, steps=[
+        {"source": 0, "event": "open"},
+        {"source": 0, "event": "message", "data": 123},
+        {"source": 0, "event": "error", "save": "retry"},
+        {"hidden": True, "save": "hidden"},
+        {"hidden": False},
+        {"source": 0, "event": "message", "raw": "ignored"},
+        {"source": 0, "event": "message", "raw": "stale", "late": True},
+        {"source": 1, "event": "open"},
+        {"source": 1, "event": "message", "raw": "{", "save": "back"},
+        {"source": 1, "event": "error", "closed": True, "save": "failed"},
+    ])
+    assert result.returncode == 0, result.stderr
+    states = json.loads(result.stdout)
+    assert states["retry"]["sources"][0]["readyState"] == 0
+    assert states["hidden"]["hidden"] and states["hidden"]["sources"][0]["readyState"] == 2
+    assert [s["readyState"] for s in states["back"]["sources"]] == [2, 1]
+    assert states["failed"]["elements"]["conn"]["text"] == "open 123error0late open {error2"
+
+
+@needs_node
+@pytest.mark.parametrize(("script", "step", "error"), [
+    ("", {"id": "missing", "event": "click"}, "missing"),
+    ("document.addEventListener('visibilitychange', () => { throw Error('broken hide') })",
+     {"hidden": True}, "broken hide"),
+    ("new EventSource('/feed').onmessage = () => { throw Error('broken message') }",
+     {"event": "message", "data": {}}, "broken message"),
+    ("document.getElementById('conn').onclick = () => { throw Error('broken click') }",
+     {"id": "conn", "event": "click"}, "broken click"),
+    ("setTimeout(() => { throw Error('broken timer') }, 1)", {"advance": 1}, "broken timer"),
+    ("requestAnimationFrame(() => { throw Error('broken frame') })", {"advance": 16}, "broken frame"),
+    ("fetch('/read').then(() => { throw Error('broken promise') })", {}, "broken promise"),
+])
+def test_scripted_failures_are_fatal(tmp_path, script, step, error):
+    result = _run(tmp_path, script=script, steps=[step])
+    assert result.returncode != 0
+    assert error in result.stderr
