@@ -41,8 +41,9 @@ template" as a backlog step.
 **Design of the next two pushes, including the dashboard UI/UX** (`feature`):
 Push 1, Stage at a glance, DONE (Codex and Claude, 2026-12-30): the four-view
 dashboard, the read-only half of W4 and the fixes below. Still to check: a real
-phone, Safari/WebKit, a screen reader and the rig. Push 2, See the beat, IN
-PROGRESS (Codex and Claude, 2026-12-30): built on `push2/integration`, in final checks.
+phone, Safari/WebKit, a screen reader and the rig. Push 2, See the beat, DONE
+(Codex and Claude, 3543d46): the beat rail, Inspect timing, Beat check, beat
+stall detection and rhythm replay tests. It needs the same outside checks.
 [Plan](docs/design/next-two-pushes.md), [dashboard](docs/design/dashboard-ux.md).
 Three bugs found by the design work, reproduced on synthetic input and fixed:
 
@@ -54,9 +55,8 @@ Three bugs found by the design work, reproduced on synthetic input and fixed:
 
 In order:
 
-1. **Push 2 — See the beat** (`feature`), designed in the plan above. W4's
-   read-only state shipped with push 1 as `GET /api/game-state`; its optional
-   MQTT half stays open.
+1. **W4's optional MQTT half** (`feature`). The read-only state shipped with
+   push 1 as `GET /api/game-state`.
 2. **W5 — WLED controller backup and recovery** (`ops`). The controller is
    already on 16.0.1, so there is no upgrade to qualify; what is left is
    operator work at the device. [Write-up below](#open-ops--w5-be-able-to-put-the-wled-controller-back).
