@@ -72,7 +72,7 @@ const stageKit = (() => {
     buffered = false;
   }
   const valid = v => visuals.bytes(v,4);
-  function ingest(d) {
+  function ingest(d, timingBatch) {
     const kit = d?.stagekit;
     const now = kit?.now_ms;
     const rows = kit?.events;
@@ -86,12 +86,14 @@ const stageKit = (() => {
       return;
     }
     const gap = lastNow !== null && (now < lastNow || now-lastNow >= 1000 || time-lastReceipt >= 1000);
-    if (gap || !rows.length) {
+    const discontinuity = gap || timingBatch.gap;
+    if (discontinuity || (!rows.length && !timingBatch.enabled)) {
       reset();
       masks = raw;
       floor = now;
     }
     current = raw || rows.at(-1)?.slice(1);
+    if (!rows.length && !queue.length) masks = current;
     buffered = rows.length > 0;
     const estimate = time-now;
     offset = offset === null ? estimate : Math.min(estimate, offset+1);
@@ -104,10 +106,15 @@ const stageKit = (() => {
       if (row[0] < floor || (row[0] === floor && occurrence <= seen)) continue;
       floor = row[0];
       seen = occurrence;
-      if (!gap && row[0] >= now-SK_DELAY_MS) queue.push(row);
-      else if (!gap && !queue.length) masks = row.slice(1);
+      if (!discontinuity && row[0] >= now-SK_DELAY_MS) queue.push({ms:row[0], masks:row.slice(1)});
+      else if (!discontinuity && !queue.length) masks = row.slice(1);
     }
-    if (gap) floor = Math.max(now, floor);
+    if (discontinuity) floor = Math.max(now, floor);
+    for (const beat of timingBatch.beats) {
+      if (!gap && beat.ms >= now-SK_DELAY_MS) queue.push(beat);
+      else timing.accept(beat);
+    }
+    if (timingBatch.beats.length) queue.sort((a,b) => a.ms-b.ms);
     if (queue.length && !frame && !document.hidden) {
       lastFrame = time;
       frame = requestAnimationFrame(tick);
@@ -122,8 +129,18 @@ const stageKit = (() => {
       queue = [];
       masks = current;
       floor = lastNow;
-    } else if (queue.length && queue[0][0] <= due) {
-      masks = queue.shift().slice(1);
+    } else if (queue.length && queue[0].ms <= due) {
+      // Share the presentation instant without collapsing equal-time masks.
+      let changed = false;
+      const ms = queue[0].ms;
+      while (queue.length && queue[0].ms === ms) {
+        if (queue[0].masks && changed) break;
+        const event = queue.shift();
+        if (event.masks) {
+          masks = event.masks;
+          changed = true;
+        } else timing.accept(event);
+      }
     } else {
       lastFrame = now;
       if (queue.length) frame = requestAnimationFrame(tick);
@@ -135,7 +152,7 @@ const stageKit = (() => {
   }
   function samples(m,reason) {
     if (!m.online) reset();
-    if (reason === 'snapshot') ingest(m.data);
+    if (reason === 'snapshot') ingest(m.data,timing.ingest(m));
     const raw = byId('details').open;
     const values = matchMedia('(prefers-reduced-motion: reduce)').matches ? current : masks;
     const rgb = [], zones = [];

@@ -135,6 +135,8 @@ def older_bridge_snapshot() -> dict:
     """What a bridge from before the version line and the Health card sends."""
     snap = idle_snapshot()
     del snap["version"], snap["anomalies"], snap["game_state"]
+    snap["stagekit"].pop("timing", None)
+    snap["preview"].pop("sample_ms", None)
     return snap
 
 
@@ -811,6 +813,27 @@ def test_cross_view_and_reconnect_cannot_bypass_the_guard(tmp_path):
         e = s[key]["elements"]
         assert e["look-canvas"]["hidden"]
         assert "Rapid changes" in e["lookSource"]["text"]
+
+
+@needs_node
+@pytest.mark.parametrize("view", ["look", "check", "health"])
+def test_leaving_stage_mid_change_keeps_previews_working(tmp_path, view):
+    """A cell that was changing fast has no box once its view is hidden. That
+    must not read as a broken guard, which switches previews off until reload."""
+    data = playing()
+    rect = dict(left=10, top=0, width=60, height=40)
+    steps = []
+    for i in range(24):
+        frame = dict(cells=1, source="live", strip=[255 if i % 2 else 0]*3)
+        steps.append(push(dict(data, preview=frame)))
+        if i == 12:
+            steps.append({"hash": "#" + view})
+        steps.append({"advance": 100, "save": str(i)})
+    steps += [{"hash": "#stage"}, push(data, "back")]
+    s = scenario(tmp_path, steps, rects={"strip-canvas": rect, "look-canvas": rect})
+    assert not s["11"]["elements"]["strip-canvas"]["hidden"]
+    assert s["back"]["elements"]["strip-note"]["text"] == "Outgoing sample"
+    assert not s["back"]["elements"]["strip-canvas"]["hidden"]
 
 
 @needs_node

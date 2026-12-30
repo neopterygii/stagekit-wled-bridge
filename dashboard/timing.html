@@ -1,0 +1,55 @@
+<section id="timing" class="sub" hidden>
+  <div class="row">
+    <a class="text" href="#stage" id="back-stage">← Back to Stage</a>
+    <small id="timing-summary"></small>
+  </div>
+  <div class="row">
+    <h1 tabindex="-1" id="timing-heading">Inspect timing</h1>
+    <span class="tag" id="collected"></span>
+  </div>
+  <div class="row">
+    <p>Only this view is frozen. The bridge keeps running.</p>
+    <button class="text" id="timingVisuals">Hide visuals</button>
+  </div>
+  <div class="panel">
+    <div class="scope" id="scope">
+      <div class="label">Time</div><div class="axis" id="axis"></div>
+      <div class="label">Cue</div><div id="timing-cues"></div>
+      <div class="label">Beat</div><div class="lane" id="timing-beats"></div>
+      <div class="label">Next</div><div class="lane" id="timing-nexts"></div>
+      <div class="label">Masks</div><div class="lane" id="timing-masks"></div>
+      <div class="label">Strip</div>
+      <div class="history-frame"><canvas id="history" role="img" aria-label="Outgoing samples, first cell at top. Hatched columns have no sample." hidden></canvas></div>
+      <div id="gauge"><div id="cursor"></div></div>
+    </div>
+    <div class="slider"><output for="scrub" id="position"></output>
+      <input id="scrub" type="range" min="0" step="1" aria-label="Time in frozen view">
+    </div>
+    <div class="row">
+      <div class="event-buttons"><button id="prev">Previous event</button><button id="next">Next event</button></div>
+      <small id="timing-event" class="amber"></small>
+    </div>
+  </div>
+  <section class="panel readout" aria-live="polite" aria-atomic="true">
+    <div>
+      <div class="label" id="frameLabel"></div>
+      <h2 id="timing-cue"></h2>
+      <div class="track" id="selection"><canvas id="selected" role="img" aria-label="Selected outgoing strip sample" hidden></canvas></div>
+      <p id="insight"></p>
+    </div>
+    <dl>
+      <div><dt>Last beat</dt><dd id="lastBeat"></dd></div>
+      <div><dt>Accepted Next</dt><dd id="lastNext"></dd></div>
+      <div><dt>Mask change</dt><dd id="lastMask"></dd></div>
+    </dl>
+  </section>
+  <p id="timing-note"></p>
+  <details>
+    <summary>How to read this · Event list</summary>
+    <p>All times are measured from the start of this view. Tall green marks start a measure. Short marks are counted strong beats. Diamonds are accepted Next events. White ticks mark changes in the logical pod. The strip shows samples of attempted output, from first position at the top to last at the bottom. Each column represents 100 ms. Hatching shows missing samples.</p>
+    <p id="cue-key"></p>
+    <p>Mask values follow red, green, blue and yellow order.</p>
+    <p id="cell-values"></p>
+    <div id="event-list"></div>
+  </details>
+</section>
