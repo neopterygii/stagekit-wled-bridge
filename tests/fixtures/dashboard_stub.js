@@ -97,7 +97,11 @@ class El extends Target {
     if (input.trace?.includes(this.id)) trace.push([clock,this.id,this._text]);
   }
   get id() { return this._id; }
-  set id(v) { this._id = v; byId.set(v, this); }
+  set id(v) {
+    if (v && byId.has(v) && byId.get(v) !== this) throw new Error('duplicate id: ' + v);
+    this._id = v;
+    byId.set(v, this);
+  }
   get className() { return [...this.classList.names].join(' '); }
   set className(v) { this.classList.names = new Set(String(v).split(/\s+/).filter(Boolean)); }
   get innerHTML() { return this._html; }

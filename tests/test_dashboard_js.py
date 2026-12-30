@@ -122,6 +122,23 @@ def idle_snapshot() -> dict:
     return snap
 
 
+def band_ready():
+    snap = dict(idle_snapshot(), beat_check_supported=True, band_check_supported=True)
+    settings = snap["settings"]
+    settings["effect_toggles"]["band_layout"] = {
+        "label": "Band layout", "description": "Group chart accents with their camera positions.",
+    }
+    settings["effects"].update(band_layout=False, mirror=False)
+    return snap
+
+
+def band_running():
+    snap = band_ready()
+    snap.update(test_active=True, test_pattern="band_check", bpm=120)
+    snap["game_state"]["state"] = "test"
+    return snap
+
+
 def off_snapshot() -> dict:
     tracker, settings, power, _, thread = _bridge(DeviceMode.OFF)
     thread.render_frame(1000.0, 40)
@@ -297,6 +314,49 @@ def test_older_bridge_payload_does_not_break_the_page(page, older_page):
     assert "Detection unavailable" in older_page["older"]["anomaly-state"]["text"]
     assert older_page["older"]["build-label"]["text"] == ""
     assert older_page["bare"]["build-label"]["text"] == BUILD_INFO["label"]
+
+
+@needs_node
+def test_band_capabilities_and_positions_follow_current_settings(tmp_path):
+    old = idle_snapshot()
+    old.pop("band_check_supported", None)
+    old["settings"]["effects"].pop("band_layout", None)
+    old["settings"]["effect_toggles"].pop("band_layout", None)
+    normal, reverse, unknown, mirror = (band_ready() for _ in range(4))
+    normal["settings"]["direction"] = "normal"
+    reverse["settings"]["direction"] = "reverse"
+    del unknown["settings"]["direction"]
+    mirror["settings"]["effects"]["mirror"] = True
+    s = scenario(tmp_path, [
+        push(old, "old"), {"hash": "#look"}, push(normal, "normal"), push(reverse, "reverse"),
+        push(unknown, "unknown"), push(mirror, "mirror"), {"hash": "#check"}, push(old, "back"),
+    ])
+    assert "effect-band_layout" not in s["old"]["elements"]
+    assert s["old"]["elements"]["band-check"]["hidden"]
+    assert s["back"]["elements"]["effect-band_layout-field"]["hidden"]
+    assert s["back"]["elements"]["band-check"]["hidden"]
+    assert not s["normal"]["elements"]["band-check"]["hidden"]
+    order = "effect-band_layout-order"
+    assert s["normal"]["elements"][order]["text"] == "Drums · Guitar · Bass · Keys · Vocals"
+    assert s["reverse"]["elements"][order]["text"] == "Vocals · Keys · Bass · Guitar · Drums"
+    assert s["unknown"]["elements"][order]["text"] == ""
+    assert s["mirror"]["elements"][order]["text"] == (
+        "Mirror is on. Both ends combine Drums and Vocals. Guitar and Keys also overlap.")
+    assert not s["back"]["requests"]
+
+
+@needs_node
+def test_band_mode_follows_disabled_effects(tmp_path):
+    ready, some, all_off = band_ready(), band_ready(), band_ready()
+    some["settings"]["effects"].update(band_layout=True, vocal_ribbon=False, camera_cut=False)
+    all_off["settings"]["effects"].update(note_accents=False, vocal_ribbon=False,
+                                          performer_bias=False, camera_cut=False)
+    states = scenario(tmp_path, [push(ready, "off"), push(some, "some"), push(all_off, "all")])
+    assert states["off"]["elements"]["band-mode"]["text"] == "Band layout off"
+    assert states["some"]["elements"]["band-mode"]["text"] == (
+        "Band layout on · Vocal Ribbon off · Camera Cuts off")
+    assert states["all"]["elements"]["band-mode"]["text"] == "Band layout off · Accents off · Verse only"
+    assert not states["all"]["elements"]["start-band-check"]["disabled"]
 
 
 def test_idle_editor_is_filled_from_the_wled_capabilities(tmp_path):

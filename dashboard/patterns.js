@@ -1,5 +1,6 @@
 const checks = (() => {
   const pattern = edits.add('pattern',{});
+  pattern.status.tabIndex = -1;
   const tempo = edits.add('tempo',{});
   const strobe = edits.add('strobe',{});
   const flash = edits.add('flash',{});
@@ -43,11 +44,15 @@ const checks = (() => {
     typeof m.data.test_pattern === 'string' && !!m.data.test_pattern;
   const local = m => m.writable && !m.connected && m.data.connected === false &&
     (!m.game || m.game.connected === false) && typeof m.data.test_active === 'boolean';
-  const checking = m => m.data?.beat_check_supported === true && !!m.data.beat_check;
-  const available = m => local(m) && !checking(m) && pattern.job?.body.action !== 'beat_check' &&
+  const checkNames = {beat_check:'Beat check', band_check:'Band check'};
+  const turns = {...bandParts, drums_vocals:'Drums + vocals'};
+  // The pattern owns the controls even if its progress block is missing.
+  const checking = m => Object.hasOwn(checkNames,m.data?.test_pattern);
+  const locked = m => checking(m) || !!pattern.job?.shortCheck;
+  const available = m => local(m) && !locked(m) &&
     !m.calibration && !flash.job && !m.stopped;
   const active = m => available(m) && isTest(m);
-  const canFlash = m => m.writable && m.connected && m.state === 'playing' && !m.test &&
+  const canFlash = m => m.writable && !locked(m) && m.connected && m.state === 'playing' && !m.test &&
     m.data?.connected && m.data.test_active === false && !m.stopped && !m.calibration &&
     m.data.settings?.effects?.calibration === false && m.data.strobe_hz === 0 && !flash.job;
   const validTempo = n => Number.isInteger(n) && n >= 60 && n <= 240;
@@ -58,16 +63,35 @@ const checks = (() => {
       Math.abs(hz - m.data.bpm * levels[level] / 60) < 0.11;
   };
 
-  const canCheck = m => available(m) && m.data.beat_check_supported === true &&
-    !m.test && !m.data.test_active && m.data.strobe_hz === 0 &&
-    m.data.settings?.effects?.calibration === false && !pattern.job && !strobe.job && !tempo.job;
+  function checkBlocker(m,action) {
+    const d = m.data;
+    if (!m.writable) return 'Waiting for fresh, supported status.';
+    if (m.connected || d.connected || m.game?.connected) return 'YARG is sending.';
+    if (m.test || d.test_active || checking(m)) return 'Stop the current test first.';
+    if (m.calibration) return 'End the calibration flash first.';
+    if (d.strobe_hz > 0) return 'Turn strobe off first.';
+    if (m.stopped) return 'Output unavailable';
+    if (pattern.job?.shortCheck) return 'Starting…';
+    if (pattern.job || strobe.job || tempo.job || flash.job) return 'Waiting for the current request.';
+    if (!local(m) || d.strobe_hz !== 0 || d.settings?.effects?.calibration !== false ||
+        d.render?.alive !== true || (action === 'band_check' && (!m.game || !bandMode(d.settings)))) {
+      return 'Waiting for complete test status.';
+    }
+    return '';
+  }
 
-  byId('start-beat-check').onclick = () => {
-    if (!canCheck(desk.model)) return;
-    edits.command(pattern, {route:'test',body:{action:'beat_check'},pending:'Starting…',
-      matches:checking, done:''});
-    desk.paint();
-  };
+  for (const action of Object.keys(checkNames)) {
+    const id = action.replace('_','-');
+    const button = byId('start-'+id);
+    button.onclick = () => {
+      if (desk.model.data?.[action+'_supported'] !== true || checkBlocker(desk.model,action)) return;
+      const moveFocus = document.activeElement === button;
+      edits.command(pattern, {route:'test',body:{action},shortCheck:true,pending:'Starting…',
+        matches:m => isTest(m) && m.data.test_pattern === action, done:''});
+      desk.paint();
+      if (moveFocus) byId('active-test').focus();
+    };
+  }
 
   function start() {
     const m = desk.model;
@@ -85,14 +109,14 @@ const checks = (() => {
   function stop() {
     if (!desk.model.test || !desk.model.writable) return;
     edits.command(pattern, {route:'test',body:{action:'stop'},stop:true,name:'Stop test',
-      pending:'Stop requested', matches:m => !m.test && m.data.test_active === false,done:'Test stopped'});
+      pending:'Stop requested', matches:m => !m.test && m.data.test_active === false,done:''});
     desk.paint();
   }
   desk.actions.stopTest = stop;
   byId('start-test').onclick = start;
   picker.onchange = () => { nextChosen = true; };
   function previewTempo(value) {
-    if (!validTempo(value)) return;
+    if (!available(desk.model) || !validTempo(value)) return;
     draftTempo = true;
     put('tempo-value',value + ' BPM');
   }
@@ -115,7 +139,7 @@ const checks = (() => {
   function setStrobe(level) {
     const off = level === 'off';
     const source = desk.model.data?.test_pattern;
-    const allowed = m => off ? local(m) && !checking(m) &&
+    const allowed = m => off ? local(m) && !locked(m) &&
       (m.test || m.data.strobe_hz > 0 || !!strobe.job) :
       active(m) && m.data.test_pattern === source && !pattern.job && !strobe.job;
     if (!allowed(desk.model)) return;
@@ -146,14 +170,45 @@ const checks = (() => {
     'Each flash lasts 60 ms at the current brightness. End flash is available across all views.',
     'Start flash',canFlash,() => setFlash(true));
 
+  function bandMode(settings) {
+    const effects = settings?.effects;
+    const layout = effects?.band_layout;
+    const accents = ['note_accents','vocal_ribbon','performer_bias','camera_cut'];
+    if (!isSwitch(layout) || !accents.every(key => isSwitch(effects[key]))) return '';
+    const disabled = accents.filter(key => !effects[key]);
+    const mode = layout ? 'Band layout on' : 'Band layout off';
+    if (disabled.length === accents.length) return mode + ' · Accents off · Verse only';
+    const labels = disabled.map(key => settings.effect_toggles?.[key]?.label);
+    if (labels.some(label => typeof label !== 'string')) return '';
+    return [mode,...labels.map(label => label + ' off')].join(' · ');
+  }
+
+  function checkProgress(d) {
+    const action = d.test_pattern;
+    const check = d[action];
+    if (check?.phase === 'starting') return 'Starting…';
+    if (check?.phase !== 'running') return 'Progress unavailable';
+    if (action === 'beat_check' && check.cue && Number.isInteger(check.beat)) {
+      return check.cue + ' · Beat ' + check.beat + ' of 24 · 120 BPM';
+    }
+    if (action === 'band_check' && Number.isInteger(check.turn) && check.turn >= 1 &&
+        check.turn <= 6 && Object.hasOwn(turns,check.part)) {
+      return turns[check.part] + ' · ' + check.turn + ' of 6';
+    }
+    return 'Progress unavailable';
+  }
+
+  function currentTest(m) {
+    const d = m.data;
+    if (checking(m)) return 'Test mode · ' + checkNames[d.test_pattern] + ' · ' + checkProgress(d);
+    if (!m.test) return pattern.job?.shortCheck ? 'Starting…' : '';
+    const rate = Number.isFinite(d.bpm) ? d.bpm + ' BPM' : 'Tempo unavailable';
+    return 'Running · ' + labelCase(d.test_pattern) + ' · ' + rate;
+  }
+
   return (m,reason) => {
     const d = m.data || {};
     const focus = document.activeElement;
-    if (!m.test && focus === byId('stop-here')) {
-      if (!m.online) endNote = 'Status unavailable. Test may still be running.';
-      put('test-note',endNote || 'Test ended');
-      byId('test-note').focus();
-    }
     if (!m.calibration && focus === byId('end-here')) {
       put('flash-note', m.online && d.settings?.effects?.calibration === false ?
         'Calibration flash ended' : 'Status unavailable. Flash may still be running.');
@@ -162,16 +217,27 @@ const checks = (() => {
     if (reason === 'snapshot') {
       if (previous && !m.test) {
         endNote = {timeout:'Test ended · 10-minute limit',yarg:'Test stopped · YARG is sending',
-          complete:'Beat check complete', unavailable:'Output unavailable', output:'Output unavailable'
+          complete:'Beat check complete', band_complete:'Band check complete',
+          unavailable:'Output unavailable', output:'Output unavailable'
         }[d.test_ended] || 'Test stopped';
         desk.message(endNote);
         tempo.result = strobe.result = pattern.result = '';
-      } else if (m.test) endNote = '';
-      previous = m.test;
+      } else if (m.test) {
+        endNote = '';
+        if (checking(m) && previous !== d.test_pattern) {
+          desk.message(checkNames[d.test_pattern] + ' started');
+          pattern.error = null;
+        }
+      }
+      previous = m.test ? d.test_pattern || 'pattern' : null;
       if (m.test && !checking(m) && !nextChosen && !draftTempo && validTempo(d.bpm)) target = d.bpm;
       if (!m.calibration && !flash.job && flash.result === 'Calibration active') flash.result = '';
     }
     if (!available(m)) {
+      if (draftTempo && locked(m) && validTempo(Number(bpm.value))) {
+        target = Number(bpm.value);
+        nextChosen = true;
+      }
       interruptTempo();
       draftTempo = false;
     }
@@ -181,24 +247,31 @@ const checks = (() => {
     }
     const busy = !!pattern.job || !!strobe.job;
     picker.disabled = bpm.disabled = byId('start-test').disabled = !available(m) || busy || !!tempo.job;
-    byId('beat-check').hidden = d.beat_check_supported !== true;
-    byId('start-beat-check').disabled = !canCheck(m);
-    put('beat-check-reason', m.test && !checking(m) ? 'Stop the current test first.' :
-      !m.connected && d.strobe_hz > 0 ? 'Turn strobe off first.' : '');
-    byId('stop-here').hidden = !m.test;
-    byId('stop-here').disabled = !m.writable;
+    for (const action of Object.keys(checkNames)) {
+      const id = action.replace('_','-');
+      const blocker = checkBlocker(m,action);
+      const supported = d[action+'_supported'] === true;
+      byId(id).hidden = !supported;
+      byId('start-'+id).disabled = !supported || !!blocker;
+      put(id+'-reason',blocker);
+    }
+    put('band-mode',bandMode(d.settings));
     put('test-reason', !m.writable ? 'Waiting for fresh, supported status.' :
       m.connected ? 'YARG is sending. Test changes are locked until packets stop.' :
       m.calibration ? 'End the calibration flash first.' : m.stopped ? 'Output unavailable' :
       'No fresh sender. YARG takes over when packets return.');
-    const check = checking(m) && d.beat_check;
-    const progress = check?.phase === 'running' ?
-      check.cue + ' · Beat ' + check.beat + ' of 24 · 120 BPM' : 'Starting…';
-    put('active-test',check ? 'Test mode · Beat check · ' + progress :
-      m.test ? 'Running · ' + labelCase(d.test_pattern) + ' · ' +
-      (Number.isFinite(d.bpm) ? d.bpm + ' BPM' : 'Tempo unavailable') : '');
-    put('test-note', endNote);
-    byId('strobe-off').disabled = checking(m) || !local(m) || !(m.test || d.strobe_hz > 0 || strobe.job);
+    put('active-test',currentTest(m));
+    const followStart = focus === byId('active-test');
+    if (!m.test && focus === byId('stop-here')) {
+      if (!m.online) endNote = 'Status unavailable. Test may still be running.';
+      put('test-note',endNote || 'Test ended');
+      byId('test-note').focus();
+    } else put('test-note',endNote);
+    byId('stop-here').hidden = !m.test;
+    byId('stop-here').disabled = !m.writable;
+    if (followStart && m.test) byId('stop-here').focus();
+    if (followStart && !m.test && !pattern.job) pattern.status.focus();
+    byId('strobe-off').disabled = locked(m) || !local(m) || !(m.test || d.strobe_hz > 0 || strobe.job);
     for (const level of Object.keys(levels)) byId('strobe-'+level).disabled = !active(m) || busy;
     put('strobe-info', m.connected ? 'YARG controls strobe.' :
       'Start a pattern before enabling flashes. Rate · ' + (Number.isFinite(d.strobe_hz) ? d.strobe_hz + ' Hz' : '—'));

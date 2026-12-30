@@ -2,7 +2,7 @@
 
 import pytest
 
-from test_dashboard_js import needs_node, playing, push, scenario
+from test_dashboard_js import band_ready, band_running, needs_node, playing, push, scenario
 
 pytestmark = needs_node
 OPEN = {"hash": "#timing"}
@@ -38,6 +38,85 @@ def scrub(ms, save=None):
 
 def click(name, save=None):
     return {"id": name, "event": "click", "save": save}
+
+
+def test_band_turns_announce_only_start_and_end_across_navigation(tmp_path):
+    ready = band_ready()
+    active = band_running()
+    parts = ["drums", "guitar", "bass", "keys", "vocals", "drums_vocals"]
+    steps = [{"hash": "#check"}, push(ready),
+             push(dict(active, band_check={"phase": "starting", "turn": None, "part": None}), "start")]
+    for turn, part in enumerate(parts, 1):
+        progress = {"phase": "running", "turn": turn, "part": part}
+        snap = dict(active, band_check=progress)
+        steps += [{"advance": 2000}, push(snap, part), push(snap)]
+        if turn == 2:
+            steps += [BACK, {"hash": "#look"}, {"hash": "#check"}]
+    done = dict(ready, test_ended="band_complete")
+    states = scenario(tmp_path, [*steps, push(done), push(done, "end")], trace=["message", "test-note"])
+    assert "Starting…" in states["start"]["elements"]["active-test"]["text"]
+    for turn, part in enumerate(parts, 1):
+        el = states[part]["elements"]
+        assert f"{turn} of 6" in el["active-test"]["text"]
+        assert not el["stop"]["disabled"] and not el["testbar"]["hidden"]
+    assert "Drums + vocals · 6 of 6" in states["drums_vocals"]["elements"]["active-test"]["text"]
+    assert [text for _, key, text in states["end"]["trace"] if key == "message" and text] == [
+        "Band check started", "Band check complete"]
+    assert not any(r["method"] == "POST" for r in states["end"]["requests"])
+
+
+def test_stale_check_locks_then_reconciles_without_restarting(tmp_path):
+    active = band_running()
+    states = scenario(tmp_path, [
+        {"hash": "#check"}, push(band_ready()), click("start-band-check"), push(active),
+        {"advance": 3000, "save": "stale"}, click("start-band-check"), click("start-beat-check"),
+        {"advance": 1000}, push(active, "back"), {"hash": "#stage"}, {"id": "stop", "event": "focus"},
+        push(dict(band_ready(), test_ended="unavailable"), "end"),
+    ], responses={"/api/test": [{"reject": "lost"}]})
+    assert states["stale"]["elements"]["remote"]["disabled"]
+    assert states["stale"]["elements"]["start-band-check"]["disabled"]
+    assert not states["back"]["elements"]["stop"]["disabled"]
+    assert states["end"]["focus"] == "message"
+    assert states["end"]["elements"]["message"]["text"] == "Output unavailable"
+    assert len([r for r in states["end"]["requests"] if r["method"] == "POST"]) == 1
+
+
+def test_global_stop_focus_gets_only_the_takeover_outcome(tmp_path):
+    takeover = dict(playing(), test_ended="yarg", band_check_supported=True)
+    states = scenario(tmp_path, [
+        push(band_running()), {"id": "stop", "event": "focus"},
+        push(takeover), push(takeover, "taken"),
+    ], trace=["message"])
+    taken = states["taken"]
+    assert taken["focus"] == "message"
+    assert [text for _, _, text in taken["trace"] if text] == [
+        "Band check started", "Test stopped · YARG is sending"]
+
+
+@pytest.mark.parametrize("action", ["band_check", "beat_check"])
+def test_short_check_confirmation_deadline_unlocks_without_another_packet(tmp_path, action):
+    ready = band_ready()
+    states = scenario(tmp_path, [
+        push(ready), click("start-" + action.replace("_", "-")),
+        {"advance": 2100}, push(ready, "pending"), {"advance": 901, "save": "free"},
+    ], routes={"/api/test": {"status": "ok", "message": "Starting"}})
+    assert states["pending"]["elements"]["pattern"]["disabled"]
+    assert "3 s" in states["free"]["elements"]["pattern-status"]["text"]
+    for key in ("start-band-check", "start-beat-check", "pattern"):
+        assert not states["free"]["elements"][key]["disabled"]
+
+
+def test_stop_supersedes_a_band_check_before_the_start_reply(tmp_path):
+    ready = band_ready()
+    states = scenario(tmp_path, [
+        {"hash": "#check"}, push(ready), click("start-band-check"), push(band_running()),
+        click("stop-here"), push(ready), {"advance": 500, "save": "late"},
+    ], responses={"/api/test": [{"delay": 400, "status": 409},
+                               {"body": {"status": "ok", "message": "Stopped"}}]})
+    late = states["late"]["elements"]
+    assert late["test-note"]["text"] == "Test stopped"
+    assert not late["start-band-check"]["disabled"]
+    assert not late["pattern-status"]["text"]
 
 
 def test_overlap_order_beat_delay_freeze_and_back(tmp_path):

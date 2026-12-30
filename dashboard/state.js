@@ -117,10 +117,13 @@ function renderPage(reason) {
   byId('note').classList.toggle('show', !!byId('note').textContent);
   byId('connection').hidden = m.state !== 'reconnecting';
   put('warning', !m.online ? 'Bridge status unavailable. Overrides may still be running.' : '');
+  // Check publishes the specific outcome during this render. Focus it once
+  // instead of announcing a generic end before the reason is known.
+  const focusOutcome = m.online && !m.test && document.activeElement === byId('stop');
   for (const [bar, button, visible, ended] of [
     ['testbar','stop',m.test,'Test ended'], ['flashbar','end-flash',m.calibration,'Calibration flash ended']
   ]) {
-    if (!visible && document.activeElement === byId(button)) {
+    if (!visible && !focusOutcome && document.activeElement === byId(button)) {
       desk.message(m.online ? ended : 'Status unavailable. Override may still be running.');
       byId('message').focus();
     }
@@ -129,6 +132,7 @@ function renderPage(reason) {
   }
   put('patternText', m.test ? 'Test mode · ' + labelCase(d.test_pattern) : '');
   for (const render of desk.views) render(m, reason);
+  if (focusOutcome) byId('message').focus();
   visuals.paint(m, reason);
   // A reload at #timing cannot resolve the fragment until the first feed.
   if (reason === 'snapshot' && desk.view === 'stage' && location.hash === '#timing' &&

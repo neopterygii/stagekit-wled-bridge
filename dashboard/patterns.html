@@ -8,14 +8,22 @@
 <section class="panel">
   <h2>Test patterns</h2>
   <p id="test-reason"></p>
-  <p id="active-test"></p>
+  <p id="active-test" tabindex="-1"></p>
   <button id="stop-here" onclick="desk.actions.stopTest()" class="exit" hidden>Stop test</button>
-  <p id="test-note" tabindex="-1" role="status"></p>
+  <p id="test-note" tabindex="-1"></p>
+  <div id="pattern-result"></div>
   <div id="beat-check" hidden>
     <h3>Beat check</h3>
     <p>This can wake the lights. Warm Automatic, Cool Automatic and Sweep run for eight beats each at 120 BPM. The check stops after 12 seconds of motion.</p>
-    <button id="start-beat-check" class="primary" disabled>Start beat check</button>
     <p id="beat-check-reason"></p>
+    <button id="start-beat-check" class="primary" aria-describedby="beat-check-reason" disabled>Start beat check</button>
+  </div>
+  <div id="band-check" hidden>
+    <h3>Band check</h3>
+    <p id="band-explanation">Can wake the lights. Six turns on Verse, 12 seconds at 120 BPM. Brief note flashes. Uses your current look.</p>
+    <p id="band-mode" class="mono"></p>
+    <p id="band-check-reason"></p>
+    <button id="start-band-check" class="primary" aria-describedby="band-explanation band-mode band-check-reason" disabled>Start band check</button>
   </div>
   <label for="pattern">Next pattern</label>
   <select id="pattern"></select>
@@ -24,7 +32,6 @@
   <div id="tempo-result"></div>
   <p>A pattern can turn on the lights. Starting one resets strobe and restarts the 10-minute limit. Changing tempo keeps the same limit.</p>
   <button class="primary" id="start-test">Start test</button>
-  <div id="pattern-result"></div>
   <h3>Strobe</h3>
   <p id="strobe-info"></p>
   <div class="strobe-group">
