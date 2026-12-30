@@ -56,9 +56,8 @@ Three bugs found by the design work, reproduced on synthetic input and fixed:
 **Pushes 3 and 4** ([plan](docs/design/pushes-3-and-4.md), Codex Astra and Claude,
 2026-12-30). Push 3, Clean cuts (`bugfix`): DONE (Codex and Claude,
 9dedf7d); not yet seen on the rig. Push 4, Follow the band (`feature`):
-IN PROGRESS
-(Codex and Claude, 2026-12-30; built on branch `push4/integration`, checked), off
-by default. Push 3 fixes two faults reproduced on
+DONE
+(Codex and Claude, 5d3571d), off by default; not yet seen on the rig. Push 3 fixes two faults reproduced on
 synthetic input: a vocal, bonus or paused sweep shines through a blackout, and
 stopping a test can leave the strip dark when the game returns on the same cue.
 
