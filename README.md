@@ -336,6 +336,10 @@ changes, including during menus and pauses.
 3. Use **Stop test** from any view. Returning YARG packets take over automatically.
    Check the reported state after reconnecting if a request lost its reply.
 
+The first pattern starts fresh. A paused song won't freeze Sweep, and a
+held vocal note clears when the test starts. After Stop or timeout, the
+first YARG packet can light the strip again even if it repeats the last cue.
+
 **Start beat check** can wake the lights. It waits up to five seconds for
 output and lets the previous fade and output delay clear. Then it runs eight
 beats each of Warm Automatic, Cool Automatic and Sweep at 120 BPM. It ends
@@ -418,7 +422,13 @@ See [WLED_SETUP.md](WLED_SETUP.md) for detailed WLED configuration instructions.
 | Silhouettes Spotlight | Breathing | Slightly faster green breathing |
 | Menu | Trails | Blue scanner with long comet trail |
 | Score | Trails, Sparkle | Timed dual chase with continuous confetti |
-| Blackout | — | All LEDs off |
+| Blackout Fast | — | Cuts to black on the next frame |
+| Blackout Slow | — | Fades to black over 250 ms |
+| Blackout Spotlight | — | Three warm white spots pulse together on the beat |
+
+Vocals and bonus flashes stay dark during both Fast and Slow. A held note
+lights up again with the next lit cue. The times above assume zero output
+delay. Calibration can still flash over a blackout.
 
 ## Versioning
 
