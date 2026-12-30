@@ -10,6 +10,9 @@ closed*.
 
 Item status: `OPEN` · `IN PROGRESS` · `BLOCKED` · `DONE` · `DEFERRED`.
 
+Claim an item before working on it: `IN PROGRESS (<agent>, <date>)`, committed on
+the task's branch. When it closes: `DONE (<agent>, <commit>)`.
+
 Item kind, which follows the status on each heading:
 
 | Kind | Means |
@@ -34,6 +37,10 @@ and judges changes on the rig on their own time; this backlog covers the work in
 the repo. Query the running container when an item needs live evidence
 (`AGENTS.md` has the triage commands) — do not add "deploy" or "flip the
 template" as a backlog step.
+
+**Design of the next two pushes, including the dashboard UI/UX** (`feature`):
+IN PROGRESS (Codex, 2026-12-29). It also decides where W4 lands, so do not start
+W4 separately.
 
 In order:
 
