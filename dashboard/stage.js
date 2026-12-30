@@ -89,8 +89,9 @@ function contributions(m) {
 
 desk.register(facts);
 visuals.extend({
-  samples(m,reason) {
-    return [...stageKit.samples(m,reason), ...contributions(m)];
+  samples(m,reason,reduced) {
+    return [...stageKit.samples(m,reason), ...contributions(m),
+            ...timing.rail(reduced)];
   },
   status(show,reduced,rapid) {
     const pod = byId('pod');

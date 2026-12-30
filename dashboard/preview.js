@@ -92,12 +92,21 @@ const visuals = (() => {
             cell.sample = color(rgb[i], rgb[i+1], rgb[i+2]);
             cell.code = code;
           }
-          cell.box = () => item.bounds(i/3);
+          const geometry = item.bounds;
+          cell.box = () => geometry(i/3);
           pending.set(cell,cell.sample);
         }
       }
       const hot = [];
+      // The large, static history bitmap can be absent for a whole song.
+      // Keep both tracks across navigation. Once a second at neutral has
+      // elapsed, further neutral observations cannot add any transitions.
+      const active = [];
       for (const cells of tracks.values()) {
+        if (pending.has(cells[0])) cells.absentSince = undefined;
+        else if (now-cells.absentSince > 1000) continue;
+        else cells.absentSince ??= now;
+        active.push(cells);
         for (const cell of cells) {
           const next = pending.get(cell) || neutral;
           const candidate = observe(cell.candidate,next,now);
@@ -122,7 +131,7 @@ const visuals = (() => {
         }
       }
       const allowed = eligible && now >= blockedUntil;
-      for (const cells of tracks.values()) {
+      for (const cells of active) {
         for (const cell of cells) {
           if (allowed) cell.shown = cell.proposed;
           else observe(cell.shown,neutral,now);
@@ -137,19 +146,28 @@ const visuals = (() => {
   let hidden = false, tail = 0, flashing = false, extension, staticKey;
   const bytes = (rgb, n) => Array.isArray(rgb) && rgb.length === n &&
     rgb.every(x => Number.isInteger(x) && x >= 0 && x <= 255);
-  function band(key, canvas, rgb) {
+  function band(key, canvas, rgb, rows=1, missing=null) {
+    const n = rgb.length/(3*rows);
     return {
-      key, rgb, bounds:i => bounds(canvas, i, rgb.length/3), clear() {
+      key, rgb, bounds:i => {
+        const box = bounds(canvas,i%n,n);
+        const height = (box.bottom-box.top)/rows;
+        const top = box.top + Math.floor(i/n)*height;
+        return {...box, top, bottom:top+height, area:box.area/rows};
+      }, clear() {
         canvas.hidden = true;
         if (canvas.width) canvas.width = 0;
       },
       draw() {
-        const n = rgb.length/3;
         if (canvas.width !== n) canvas.width = n;
+        if (canvas.height !== rows) canvas.height = rows;
         const ctx = canvas.getContext('2d');
-        const image = ctx.createImageData(n, 1);
-        for (let i = 0; i < n; i++) {
-          image.data.set(rgb.slice(i*3, i*3+3), i*4);
+        const image = ctx.createImageData(n, rows);
+        for (let i = 0; i < n*rows; i++) {
+          if (missing?.[i%n]) continue;
+          image.data[i*4] = rgb[i*3];
+          image.data[i*4+1] = rgb[i*3+1];
+          image.data[i*4+2] = rgb[i*3+2];
           image.data[i*4+3] = 255;
         }
         ctx.putImageData(image,0,0);
@@ -190,10 +208,16 @@ const visuals = (() => {
     const blocked = flashing || now < tail;
     const strip = band('strip',byId(look ? 'look-canvas' : 'strip-canvas'),valid ? sample : []);
     const surfaces = valid && (stage || look) ? [strip] : [];
-    const extra = extension?.samples(m,reason) || [];
+    const extra = extension?.samples(m,reason,reduced) || [];
     if (stage) surfaces.push(...extra.filter(s => s.rgb.length));
+    if (desk.view === 'timing') {
+      const frozen = timing.surfaces();
+      extra.push(...frozen);
+      surfaces.push(...frozen.filter(s => s.rgb.length));
+    }
     const key = surfaces.map(s => s.key).join('/');
-    const still = reduced && key === staticKey && reason !== 'refresh';
+    const still = (reduced || desk.view === 'timing') && key === staticKey &&
+      reason !== 'refresh' && reason !== 'scrub';
     let rapid = false;
     try {
       if (!inspect) throw Error('No preview protection');
@@ -230,8 +254,12 @@ const visuals = (() => {
     byId('strip').setAttribute('aria-hidden',String(!show || !valid));
     put('delay', valid && Number.isFinite(delay) ? 'Delay ' + delay + ' ms' : '');
     extension?.status(show, reduced, rapid);
+    if (desk.view === 'timing') {
+      put('timingVisuals', hidden ? 'Show visuals' : 'Hide visuals');
+      put('timing-note', show ? '' : byId('strip-note').textContent);
+    }
   }
-  for (const id of ['visuals','lookVisuals']) {
+  for (const id of ['visuals','lookVisuals','timingVisuals']) {
     byId(id).onclick = () => {
       hidden = !hidden;
       paint(desk.model,'toggle');

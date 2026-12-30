@@ -130,15 +130,21 @@ function renderPage(reason) {
   put('patternText', m.test ? 'Test mode · ' + labelCase(d.test_pattern) : '');
   for (const render of desk.views) render(m, reason);
   visuals.paint(m, reason);
+  // A reload at #timing cannot resolve the fragment until the first feed.
+  if (reason === 'snapshot' && desk.view === 'stage' && location.hash === '#timing' &&
+      timing.available()) navigate(false);
 }
 
 const pages = ['stage','look','check','health'];
 let returnTarget;
 function navigate(focus) {
   const hash = location.hash.slice(1);
-  const next = pages.includes(hash) ? hash : 'stage';
+  const next = hash === 'timing' && timing.available() ? 'timing' :
+    pages.includes(hash) ? hash : 'stage';
   const from = desk.view;
   desk.view = next;
+  byId('timing').hidden = next !== 'timing';
+  if (from === 'timing') returnTarget = next === 'stage' ? 'inspect' : null;
   for (const name of pages) {
     byId(name).hidden = name !== next;
     const link = byId('nav-' + name);
@@ -147,7 +153,7 @@ function navigate(focus) {
   }
   renderPage('view');
   if (!focus) return;
-  if (next === 'stage' && returnTarget) {
+  if (next === 'stage' && returnTarget && !byId(returnTarget).hidden) {
     byId(returnTarget).focus();
   } else {
     window.scrollTo(0, 0);
@@ -157,7 +163,7 @@ function navigate(focus) {
   }
   if (next === 'stage') returnTarget = null;
 }
-for (const id of ['quick','open-health']) {
+for (const id of ['quick','open-health','inspect']) {
   byId(id).addEventListener('click', () => { if (desk.view === 'stage') returnTarget = id; });
 }
 window.addEventListener('hashchange', () => navigate(true));

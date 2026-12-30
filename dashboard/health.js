@@ -145,7 +145,7 @@ const healthView = (() => {
     put('device',m.online ? power : '—');
     put('reply',m.online ? reply : 'Unavailable');
     if (!m.online) {
-      for (const id of ['packets','timing','network','timers']) put(id,'Status unavailable');
+      for (const id of ['packets','renderer-timing','network','timers']) put(id,'Status unavailable');
       return;
     }
     const stuck = Array.isArray(d.stuck_inputs) ? d.stuck_inputs.map(v =>
@@ -157,7 +157,7 @@ const healthView = (() => {
       m.headline+' · '+input+' over 2 s · '+num(d.packets_received)+' total',
       'Last age '+age+' · Version '+version+' · Scene '+display(g?.scene),
       'Stuck inputs · '+stuck, inputHint]));
-    put('timing',r ? lines([
+    put('renderer-timing',r ? lines([
       'Alive · '+flag(r.alive)+' · '+target+' · Restarts '+num(r.restarts),
       r.fatal_error && 'Fatal error · '+text(r.fatal_error),
       'Budget '+num(r.target_ms,' ms')+' · Average / maximum',

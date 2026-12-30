@@ -135,6 +135,8 @@ def older_bridge_snapshot() -> dict:
     """What a bridge from before the version line and the Health card sends."""
     snap = idle_snapshot()
     del snap["version"], snap["anomalies"], snap["game_state"]
+    snap["stagekit"].pop("timing", None)
+    snap["preview"].pop("sample_ms", None)
     return snap
 
 

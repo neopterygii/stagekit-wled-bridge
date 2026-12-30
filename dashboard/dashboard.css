@@ -232,3 +232,115 @@ nav a:focus-visible{outline-offset:-4px}
 #stage>.mainGrid{align-items:stretch}
 #cue{overflow-wrap:anywhere}
 #strip-canvas{image-rendering:pixelated}
+
+/* Counted beats share the pod's fixed footprint on narrow screens. */
+.rail{height:18px;width:min(100%,150px);margin-top:4px;background:var(--lift)}
+#beat-line{flex-basis:100%;max-width:100%;overflow-wrap:anywhere}
+#beat-age{display:block;font: .83rem/1.4 var(--mono);min-height:2.8em}
+#inspect{margin-top:8px;color:var(--lime);scroll-margin-block:100px}
+.kit:has(#beat-line:not([hidden])) .kitdata{gap:6px}
+@media(max-width:820px){
+  #beat-line{flex-basis:auto}
+  #beat-line span{display:block;font-size:.84rem}
+  #beat-age{font-size:.78rem}
+  .kit:has(#beat-line:not([hidden])) .kitdata{width:43%;gap:4px}
+}
+@media(max-width:639px){
+  .kit:has(#beat-line:not([hidden])){padding-block:10px}
+  .kit:has(#beat-line:not([hidden])) .kitdata{font-size:.87rem}
+  #inspect{margin-top:4px}
+  #stage:has(#inspect:not([hidden])) .extra{margin-top:8px}
+  .kit:has(#beat-line:not([hidden])) .dial{max-width:126px}
+}
+
+#timing{overflow-wrap:anywhere;--head:100px;--gutter:16px;--axis:36px;--sample:156px}
+#timing-note{min-height:1.4em}
+#timing small,#timing .tag,#timing summary,.readout dt{overflow-wrap:anywhere}
+#timing details summary{min-height:44px;cursor:pointer}
+#timing .row{flex-wrap:wrap;gap:8px}
+#timing h1{margin-block:8px;font-size:clamp(2rem,4vw,3.65rem)}
+#timing-heading:focus{outline-offset:4px}
+#timing-summary{font: .88rem var(--mono);color:var(--dim)}
+#timing .tag{background:#343021;color:var(--warn);font:600 .83rem var(--mono);text-transform:uppercase;border-radius:6px;padding:5px 9px}
+#timing>.row:nth-child(3){margin-bottom:14px}
+.scope{display:grid;grid-template-columns:var(--head) minmax(0,1fr);align-items:center;column-gap:var(--gutter);position:relative;isolation:isolate}
+.axis{height:var(--axis);font: .84rem var(--mono);position:relative;color:var(--dim);container-type:inline-size}
+.axis span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.axis span:first-child{transform:none}
+.axis span:last-child{transform:translateX(-100%)}
+@container(max-width:30rem){
+  .axis span:not(:first-child,:last-child){display:none}
+}
+#timing-cues{position:relative;height:3rem;container-type:inline-size}
+.cue-block,.missing{position:absolute;inset-block:0;overflow:hidden}
+.cue-block{background:#2c3531;border-top:3px solid #9cdec3;border-right:2px solid var(--panel);font-weight:600;padding-block:6px;text-indent:6px;white-space:nowrap}
+.cue-block.alternate{background:#303328;border-top-color:var(--lime)}
+.cue-key{display:none}
+@container(max-width:22rem){
+  .cue-block{color:transparent;text-indent:0}
+  .cue-block .cue-key{display:block;position:absolute;left:5px;top:6px;color:var(--ink)}
+}
+.lane{height:40px;border-top:1px solid var(--line);position:relative;background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 12.5%)}
+.timing-dot{position:absolute;top:50%;transform:translate(-50%,-50%);width:6px;height:12px;border-radius:2px;background:var(--lime)}
+.timing-dot.measure{height:22px}
+.timing-dot.next{background:var(--warn);transform:translate(-50%,-50%) rotate(45deg);width:10px;height:10px}
+.timing-dot.mask{background:var(--ink);width:4px;height:14px}
+.history-frame,.missing{background:repeating-linear-gradient(135deg,var(--line) 0 2px,var(--lift) 2px 7px)}
+.history-frame{height:var(--sample);cursor:crosshair}
+#gauge{position:absolute;left:calc(var(--head) + var(--gutter));right:0;top:var(--axis);bottom:0;pointer-events:none}
+#cursor{position:absolute;width:2px;top:0;bottom:0;background:var(--ink);box-shadow:0 0 0 1px #101416b0}
+#cursor:before,#cursor:after{content:"";position:absolute;left:-5px;top:-2px;border:6px solid transparent;border-top:8px solid var(--ink)}
+#cursor:after{top:auto;bottom:-2px;transform:rotate(180deg)}
+.slider{display:grid;grid-template-columns:var(--head) minmax(0,1fr);gap:var(--gutter);align-items:center;margin-top:12px}
+#scrub{margin:0}
+#position{font:600 .925rem var(--mono);color:var(--lime);overflow-wrap:anywhere}
+.event-buttons{display:flex;flex-wrap:wrap;gap:8px}
+.readout{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:32px}
+.readout h2{margin-top:6px;font-size:1.5rem}
+#selection{height:44px;margin-block:14px}
+#selection:has([hidden]),.history-frame:has([hidden]),.rail:has([hidden]){background:var(--panel);outline:1px dashed var(--line)}
+.readout dl>div{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;padding-block:8px;border-bottom:1px solid var(--line)}
+.readout dd{font:.9rem var(--mono)}
+#timing details{border-top:1px solid var(--line);padding-top:8px;margin-top:14px}
+#timing details p{margin-bottom:10px}
+#event-list{white-space:pre-line;columns:3;font:.88rem/1.9 var(--mono)}
+@media(min-width:960px) and (max-height:960px){
+  #timing{--sample:118px}
+  #timing .panel{padding:16px 22px}
+  .lane{height:34px}
+  .slider{margin-top:6px}
+}
+@media(max-width:820px){
+  #timing{--head:78px}
+  .readout{grid-template-columns:minmax(0,1fr);gap:12px}
+  #event-list{columns:2}
+}
+@media(max-width:639px){
+  #timing{--head:min(3.25rem,39%);--gutter:10px;--axis:max(28px,1.35rem);--sample:100px}
+  #timing .panel{padding:14px}
+  #timing .label{font-size:.73rem;letter-spacing:.035em}
+  .axis{font-size:.76rem}
+  .axis span:nth-child(even):not(:last-child){display:none}
+  .lane{height:32px}
+  .timing-dot{width:5px;height:10px}
+  .timing-dot.measure{height:19px}
+  .timing-dot.next{width:7px;height:7px}
+  .slider{margin-top:4px}
+  #position{font-size:.84rem}
+  .event-buttons{width:100%}
+  .event-buttons button{flex:1;font-size:.92rem;padding-inline:6px}
+  .readout h2{font-size:1.3rem}
+  #selected{height:100%}
+  #selection{height:34px}
+  #event-list{columns:1}
+}
+@media(max-width:365px){
+  #timing .panel{padding:10px}
+  .axis span:not(:first-child,:nth-child(5),:last-child){display:none}
+  #timing .label{font-size:.68rem}
+  .event-buttons button{font-size:.85rem}
+}
+@media(forced-colors:active){
+  .timing-dot,#cursor{forced-color-adjust:none;background:CanvasText}
+  .missing,.cue-block{border:1px solid CanvasText}
+}
