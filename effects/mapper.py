@@ -43,7 +43,7 @@ from config import LED_COUNT
 from effects.compositor import Layer, Compositor, MIX, MIX_PREMULT
 from effects.gradient import GRADIENTS
 from effects.palette_map import build_ring, remap, remap_at, remap_gradient
-from protocol.yarg_packet import Performer, PostProcessing
+from protocol.yarg_packet import CueByte, Performer, PostProcessing
 
 # Chroma ramp for the vocal ribbon: pitch-class (0..1 across an octave) → hue.
 # The cyclic rainbow makes the octave wrap seamless (C just below the next C is
@@ -312,6 +312,7 @@ class LEDMapper:
         # Star-power shimmer: countdown per pixel (0 = none), decayed like
         # sparkle so cool flecks fade smoothly instead of strobing per frame.
         self._sp_shimmer = bytearray(MAPPED_REGION)
+        self._session = 0
 
         # Timing for breathing. Injectable so a replayed capture breathes on the
         # same synthetic timeline as everything else (replay/player.py).
@@ -615,6 +616,31 @@ class LEDMapper:
 
         if effects is None:
             effects = {}
+
+        session = effects.get("session", 0)
+        if session != self._session:
+            for history in (self._trail, self._sparkle, self._glitch, self._sp_shimmer):
+                history[:] = bytes(len(history))
+            self._session = session
+
+        self._vocal_layer.active = False
+        if effects.get("cue") in (CueByte.BLACKOUT_FAST, CueByte.BLACKOUT_SLOW):
+            # Frozen scanner heads and overlays must also yield to the chart.
+            # Keep the normal mapper output distinct from the strobe sentinel.
+            self._out[:] = bytes(len(self._out))
+            self._trail[:] = bytes(len(self._trail))
+            if effects.get("sp_active"):
+                # Age existing flecks as on an unlit wash, without seeding new ones.
+                for i, life in enumerate(self._sp_shimmer):
+                    if life:
+                        self._sp_shimmer[i] = life - 1
+            for _, _, layer in self._preview_specs:
+                if layer is not None:
+                    layer.active = False
+            if preview:
+                self._wash_snap[:] = bytes(len(self._wash_snap))
+                self._capture_layer_preview()
+            return bytes(self._out)
 
         trail_len = effects.get("trails", 0)
         breathing_rate = effects.get("breathing", 0.0)
