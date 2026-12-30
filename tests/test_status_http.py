@@ -424,3 +424,47 @@ def test_beat_check_http_conflicts_and_stop():
     settings = SimpleNamespace(effect_enabled=lambda key: False, output_delay_ms=0,
                                fade_seconds_for_cue=lambda cue: 0.12, fps=40)
     _serve(go, engine=CueEngine(), settings=settings)
+
+
+def test_band_check_http_conflicts_and_stop():
+    async def go(server, port):
+        async def post(action, **fields):
+            code, _, reply = await _request(port, "POST", "/api/test", dict(action=action, **fields))
+            assert json.loads(reply)["status"] == ("ok" if code == 200 else "error")
+            return code
+
+        server.tracker.on_packet()
+        assert await post("band_check") == 409
+        server.tracker._last_packet_time = 0
+        for action, fields in (
+            ("pattern", {"pattern": "verse"}),
+            ("strobe", {"level": "fast"}),
+            ("beat_check", {}),
+        ):
+            assert await post(action, **fields) == 200
+            session = server.engine.session
+            assert await post("band_check") == 409
+            assert server.engine.session == session
+            assert await post("stop") == 200
+        assert server.settings.set_effect("calibration", True)
+        assert await post("band_check") == 409
+        assert server.settings.set_effect("calibration", False)
+        assert await post("band_check") == 200
+        status, _, body = await _request(port, "GET", "/api/status")
+        assert status == 200
+        snap = json.loads(body)
+        assert snap["band_check_supported"] and snap["test_pattern"] == "band_check"
+        assert snap["band_check"] == {"phase": "starting", "turn": None, "part": None}
+        for action in ("beat_check", "band_check", "pattern", "bpm", "strobe"):
+            assert await post(action, pattern="verse", bpm=90, level="fast") == 409
+        before = server.settings.snapshot()
+        mixed = {"brightness": 90, "effects": {"camera_cut": False, "calibration": True}}
+        assert (await _request(port, "POST", "/api/settings", mixed))[0] == 409
+        assert server.settings.snapshot() == before
+        look = {"brightness": 90, "effects": {"camera_cut": False}}
+        assert (await _request(port, "POST", "/api/settings", look))[0] == 200
+        assert server.settings.brightness == 90 and not server.settings.effect_enabled("camera_cut")
+        assert await post("stop") == 200
+        assert not server.tracker.test_active and server._beat_task is None
+
+    _serve(go, engine=CueEngine(), settings=ReplayBridge().settings)

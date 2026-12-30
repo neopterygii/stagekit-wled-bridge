@@ -14,6 +14,14 @@ TOTAL = BEATS_PER_CUE * len(CUES)
 
 
 async def run(clock, sleep, ready, lead_in, send, requested_at):
+    def edge(beat, value):
+        name, cue = CUES[(beat - 1) // BEATS_PER_CUE]
+        send(beat, name, cue, value)
+
+    return await run_edges(clock, sleep, ready, lead_in, edge, requested_at)
+
+
+async def run_edges(clock, sleep, ready, lead_in, send, requested_at):
     """Call send only on scheduled edges. The caller owns the task and output."""
     timeout = requested_at + 5.0
     while not ready():
@@ -41,6 +49,5 @@ async def run(clock, sleep, ready, lead_in, send, requested_at):
             return "unavailable"
         if index == TOTAL:
             return "complete"
-        name, cue = CUES[index // BEATS_PER_CUE]
         value = BeatByte.MEASURE if index % 4 == 0 else BeatByte.STRONG
-        send(index + 1, name, cue, value)
+        send(index + 1, value)
