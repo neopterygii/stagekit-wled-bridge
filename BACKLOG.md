@@ -41,7 +41,8 @@ template" as a backlog step.
 **Design of the next two pushes, including the dashboard UI/UX** (`feature`):
 Push 1, Stage at a glance, DONE (Codex and Claude, 2026-12-30): the four-view
 dashboard, the read-only half of W4 and the fixes below. Still to check: a real
-phone, Safari/WebKit, a screen reader and the rig. Push 2, See the beat, OPEN.
+phone, Safari/WebKit, a screen reader and the rig. Push 2, See the beat, IN
+PROGRESS (Codex workers, 2026-12-30) on `push2/*` branches.
 [Plan](docs/design/next-two-pushes.md), [dashboard](docs/design/dashboard-ux.md).
 Three bugs found by the design work, reproduced on synthetic input and fixed:
 
