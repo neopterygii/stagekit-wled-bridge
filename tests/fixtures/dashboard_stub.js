@@ -105,11 +105,15 @@ class El extends Target {
     this._html = String(v);
     this.children.length = 0;
     this.found.clear();
-    for (const m of this._html.matchAll(/<(\w+)[^>]*?\bid="([^"]+)"/g)) new El(m[1]).id = m[2];
+    for (const m of this._html.matchAll(/<(\w+)[^>]*?\bid="([^"]+)"/g)) {
+      const el = new El(m[1]);
+      el.id = m[2];
+      el.view = this.view;
+    }
   }
   get firstChild() { return this.children[0] || null; }
   get lastChild() { return this.children[this.children.length - 1] || null; }
-  appendChild(c) { this.children.push(c); return c; }
+  appendChild(c) { this.children.push(c); c.view ??= this.view; return c; }
   prepend(c) { this.children.unshift(c); }
   removeChild(c) {
     const i = this.children.indexOf(c);
@@ -165,6 +169,8 @@ class El extends Target {
     };
   }
   getBoundingClientRect() {
+    // Like a browser, anything inside a hidden view has no box.
+    if (this.view?.hidden) return {left:0, top:0, width:0, height:0};
     const rect = input.rects?.[this.id];
     if (rect) return rect;
     if (this.tagName === 'CANVAS') return {left:0, top:0, width:600, height:64};
@@ -188,10 +194,14 @@ const document = Object.assign(new Target(), {
 
 // Bind inline controls to their actual targets for both smoke and scripted clicks.
 const inline = [];
+let view;               // the top-level view section being parsed
 for (const m of html.replace(/<script>[\s\S]*?<\/script>/g, '').matchAll(/<(\w+)\b[^>]*>/g)) {
   const id = m[0].match(/\sid="([^"]+)"/);
   const el = new El(m[1]);
+  if (id && byId.has(id[1])) throw new Error('duplicate id: ' + id[1]);
   if (id) el.id = id[1];
+  if (m[1] === 'section' && html.includes('href="#' + el.id + '"')) view = el;
+  el.view = view;
   if (/\shidden\b/.test(m[0])) el.hidden = true;
   if (input.expanded?.includes(el.id)) el.open = true;
   if (m[0].includes('class="')) el.className = m[0].match(/class="([^"]*)"/)[1];
