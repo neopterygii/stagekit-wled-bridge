@@ -39,7 +39,8 @@ the repo. Query the running container when an item needs live evidence
 template" as a backlog step.
 
 **Design of the next two pushes, including the dashboard UI/UX** (`feature`):
-IN PROGRESS (Codex, 2026-12-29). Designed and settled, waiting for the operator's go to build push 1:
+Push 1 IN PROGRESS (Codex workers, 2026-12-30) on `push1/*` branches, integrated
+on `push1/integration`. Push 2 not started. Design:
 [plan](docs/design/next-two-pushes.md), [dashboard](docs/design/dashboard-ux.md).
 W4 is part of push 1, so do not start it separately. The design work also turned
 up three bugs, all reproduced on synthetic input and all fixed by push 1:
