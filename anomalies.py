@@ -149,6 +149,26 @@ def _trusted_practice(state):
             and type(version) is int and version > 1 and version in KNOWN_VERSIONS)
 
 
+def _beat_key(snap, playing):
+    timing = _get(snap, "stagekit", "timing")
+    if timing is None:
+        # Older bridges count raw beat bytes, including filler. Preserve their timer.
+        return snap.get("beats_received")
+
+    if not playing or snap.get("test_active") or _get(timing, "source") != "game":
+        return None
+    # An uncertain packet layout can still look like Gameplay in the legacy fields.
+    state = snap.get("game_state")
+    if state is not None and (_get(state, "state") != "playing" or _get(state, "scene") != "Gameplay"):
+        return None
+
+    segment = timing.get("segment")
+    beats = timing.get("game_beat_seq")
+    if type(segment) is not int or segment < 0 or type(beats) is not int or beats < 0:
+        return None
+    return segment, beats
+
+
 class Episode:
     __slots__ = ("since", "open", "msg", "pending")
 
@@ -317,6 +337,8 @@ class Detector:
                     or _get(snap, "version", "commit") != _get(prev, "version", "commit"):
                 self.once(t, "bridge_restart", f"bridge restarted, now {_get(snap, 'version', 'label', default='?')}")
                 self.stats_prev = None
+                if _get(snap, "stagekit", "timing") is not None:
+                    self.beat_key = None
 
         # songs
         if scene == "Gameplay" and self.last_scene != "Gameplay" and connected:
@@ -387,9 +409,9 @@ class Detector:
         self.cond(t, "parser_garbage", connected and bool(bad), 1.0,
                   "datagram reads garbage: " + ", ".join(bad))
 
-        # beat: YARG's own beat datagrams. The engine's beat_phase free-runs from BPM, so it keeps
-        # moving when YARG stops sending beats; only a count of received beats can stall.
-        beat_key = snap.get("beats_received")
+        # Only accepted game beats advance the sequence. Phase can coast on BPM and
+        # the event window also advances on cue changes and keyframes.
+        beat_key = _beat_key(snap, playing)
         if beat_key != self.beat_key:
             self.beat_key, self.beat_t = beat_key, t
         self.cond(t, "beat_stalled", beat_key is not None and playing and self.beat_t is not None
