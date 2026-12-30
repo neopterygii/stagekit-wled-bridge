@@ -63,6 +63,12 @@ In order:
 3. **Review: should the smooth cues show the beat?** (`review`) — new
    2026-11-02. [Write-up below](#open-review--the-smooth-cues-are-tempo-locked-but-nothing-on-the-strip-marks-the-beat).
 
+4. **Three timing edge cases** (`evidence`, new 2026-12-30), found on synthetic
+   replay while writing `tests/test_rhythm_replay.py`. None is known to show on
+   the rig. Beats sent while paused move a smooth cue slightly on resume. A Next
+   exactly 15 ms after the last can be dropped by float rounding. Masks at an
+   exact beat boundary can land one frame apart depending on launch phase.
+
 W4 and W5 are workstreams 4 and 5 of the reliability push described in
 `VISION.md` under "Current focus". Workstreams 1 to 3 (the `v1.0.0` release,
 the replay harness and the alignment trim) are done.
