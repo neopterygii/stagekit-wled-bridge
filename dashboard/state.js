@@ -70,9 +70,9 @@ function normalize(data, offline, previous) {
   const stopped = render?.alive === false || !!render?.fatal_error ||
     !!(Array.isArray(d.anomalies?.open) && d.anomalies.open.some(e => e?.kind === 'render_dead'));
   const errors = render?.ddp?.send_errors;
-  const old = previous?.errors;
+  const old = previous?.errors ?? 0;
   const delta = Number.isFinite(errors) && Number.isFinite(old) && errors > old ? errors - old : 0;
-  const sendError = delta > 0 || (Array.isArray(d.anomalies?.open) &&
+  const sendError = delta > 0 || d.signal_path?.send?.incomplete > 0 || (Array.isArray(d.anomalies?.open) &&
     d.anomalies.open.some(e => e?.kind === 'ddp_errors'));
   const live = game ? game.output_live : d.output_live;
   const mode = game?.wled?.mode ?? d.wled_power?.mode;
@@ -81,7 +81,7 @@ function normalize(data, offline, previous) {
   const reason = mode === 'idle' ? 'Idle look' : mode === 'off' ? 'Power off' : 'Output starting or stopped';
   return {data, game, online, writable: legacy || supported, legacy, connected, test, state,
           headline: headlines[state], context, song, held, bridgeCue, cue, stopped, errors, delta,
-          live, mode, output, reason, calibration: d.settings?.effects?.calibration === true};
+          live, mode, output, sendError, reason, calibration: d.settings?.effects?.calibration === true};
 }
 
 function renderPage(reason) {
@@ -102,7 +102,7 @@ function renderPage(reason) {
   }
   put('eyebrow', m.context);
   put('send', m.output);
-  byId('send').classList.toggle('error', m.stopped || !!m.delta);
+  byId('send').classList.toggle('error', m.stopped || m.sendError);
   put('cue', m.cue);
   put('cueLabel', m.song ? 'Lighting cue' : 'Bridge cue');
   byId('held').hidden = !m.held;

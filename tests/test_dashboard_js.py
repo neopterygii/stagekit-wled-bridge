@@ -802,6 +802,139 @@ def test_smooth_ramp_and_small_chase_stay_live(tmp_path):
 
 
 @needs_node
+def test_signal_path_counts_unknowns_and_priority(tmp_path):
+    snap = playing()
+    snap.pop("controller", None)
+    snap.pop("signal_path", None)
+    snap["render"]["ddp"].pop("priority", None)
+    fresh = dict(snap, signal_path={
+        "window_s": 1, "history": True, "input": {"packets": 0, "gap_ms": None},
+        "render": {"gap_ms": 52, "work_ms": 3.2},
+        "send": {"attempts": 40, "complete": 38, "incomplete": 2, "gap_ms": 51}},
+        controller=None)
+    steps = [push(snap, "before")]
+    for state, requested in [("off", "off"), ("set", "cs4"), ("unavailable", "cs4")]:
+        ddp = dict(snap["render"]["ddp"], priority=dict(requested=requested, state=state))
+        steps.append(push(dict(fresh, render=dict(snap["render"], ddp=ddp)), state))
+    steps += [push(dict(fresh, signal_path=dict(fresh["signal_path"], input={}, send=None,
+                                                history=False)), "unknown"), push(snap, "old")]
+    s = scenario(tmp_path, steps)
+    for name in ("before", "old"):
+        for panel in ("controller-block", "priority-block", "review-panel", "review-body"):
+            assert s[name]["elements"][panel]["hidden"]
+    for state, label in [("off", "Off"), ("set", "CS4 set locally"), ("unavailable", "CS4 unavailable")]:
+        el = s[state]["elements"]
+        assert label in el["packet-priority"]["text"]
+        assert el["send"]["text"] == "Send errors"
+        assert "Local send incomplete" in el["signal-window"]["text"]
+        assert "network may ignore" in el["priority-note"]["text"]
+        assert "0 packets" in el["signal-window"]["text"]
+        assert "52 ms" in el["signal-window"]["text"] and "3.2 ms" in el["signal-window"]["text"]
+        assert "40 attempts · 38 complete at socket · 2 incomplete" in el["signal-window"]["text"]
+        assert "No sample" in el["controller-reading"]["text"]
+    unknown = s["unknown"]["elements"]
+    assert "0 packets" not in unknown["signal-window"]["text"]
+    assert "— attempts" in unknown["signal-window"]["text"]
+    assert "unknown" in unknown["packet-priority"]["text"].lower()
+    assert not unknown["review-off"]["hidden"] and unknown["review-open"]["disabled"]
+
+
+@needs_node
+def test_controller_phases_sample_clock_and_advice(tmp_path):
+    snap = playing()
+    good = dict(age_s=13, last_good_age_s=13, resolve_ms=0.1, tcp_ms=4, http_ms=612,
+                failed_phase=None, error=None, live=True, mode="DDP", source_match=False,
+                uptime_s=8123, fps=59)
+    failed = dict(good, age_s=0, last_good_age_s=31, tcp_ms=None, http_ms=None,
+                  failed_phase="connect", error="timeout", live=None, mode=None,
+                  source_match=None, uptime_s=None, fps=None)
+    idle = dict(kind="idle_failed", cls="bridge", level="WARN")
+    s = scenario(tmp_path, [
+        {"hash": "#health"}, push(dict(snap, controller=good), "fast"),
+        {"advance": 2100, "save": "aged"},
+        push(dict(snap, controller=dict(good, tcp_ms=550)), "slow"),
+        push(dict(snap, controller=failed)), {"advance": 1030, "save": "failed"},
+        push(dict(snap, controller=dict(good, source_match=None, age_s=None),
+                  anomalies=dict(snap["anomalies"], open=[idle])), "idle"),
+        {"advance": 3000, "save": "stale"},
+    ])
+    el = s["fast"]["elements"]
+    assert "13 s ago" in el["controller-age"]["text"]
+    assert "15 s ago" in s["aged"]["elements"]["controller-age"]["text"]
+    reading = el["controller-reading"]["text"]
+    for part in ("0.1 ms", "4 ms", "612 ms", "DDP", "Source match No", "8123 s", "59 FPS"):
+        assert part in reading
+    assert "application" in el["anomaly-open"]["text"]
+    assert "network stack" in s["slow"]["elements"]["anomaly-open"]["text"]
+    failed = s["failed"]["elements"]
+    assert "connect" in failed["controller-reading"]["text"]
+    assert "DDP" not in failed["controller-reading"]["text"]
+    assert "32 s ago" in failed["controller-age"]["text"]
+    idle = s["idle"]["elements"]
+    assert "Source match —" in idle["controller-reading"]["text"]
+    assert "0 s ago" not in idle["controller-age"]["text"]
+    assert "grace" in idle["anomaly-open"]["text"] and "last power request" in idle["anomaly-open"]["text"]
+    assert "Compare renderer" not in idle["anomaly-open"]["text"]
+    assert s["stale"]["elements"]["controller-block"]["hidden"]
+
+
+@needs_node
+def test_signal_path_idle_no_wifi_and_missing_controller(tmp_path):
+    snap = idle_snapshot()
+    snap["wled_power"].pop("wifi", None)
+    snap["render"]["ddp"].update(frames_complete=0, frames_partial=0, frames_failed=0,
+                                 priority=dict(requested="off", state="off"))
+    snap.update(signal_path=dict(window_s=1, history=True,
+                                input=dict(packets=0, gap_ms=None),
+                                render=dict(gap_ms=82, work_ms=80),
+                                send=dict(attempts=0, complete=0, incomplete=0, gap_ms=None)),
+                controller=None, test_ended_age_s=None)
+    missing = snap.copy()
+    del missing["controller"]
+    blank = dict(age_s=None, last_good_age_s=None, live=None, mode=None, source_match=None,
+                 uptime_s=None, fps=None, tcp_ms=None, resolve_ms=None, http_ms=None,
+                 failed_phase="resolve", error="timeout")
+    states = scenario(tmp_path, [
+        push(snap, "idle"), push(missing, "missing"),
+        push(dict(snap, controller=blank), "failure"),
+        push(dict(snap, controller=dict(blank, failed_phase="reply", tcp_ms=0, age_s=0,
+                                          resolve_ms=0, last_good_age_s=None)), "reply"),
+    ])
+    el = states["idle"]["elements"]
+    assert "Ethernet" not in el["timers"]["text"]
+    assert "No sample" in el["controller-reading"]["text"]
+    assert "exceeded the frame budget" in el["signal-window"]["text"]
+    assert "Send gap unknown" in el["signal-window"]["text"]
+    assert "Local send incomplete" not in el["signal-window"]["text"]
+    assert "unknown" in states["missing"]["elements"]["controller-reading"]["text"]
+    failure = states["failure"]["elements"]
+    assert "0 s ago" not in failure["controller-age"]["text"]
+    assert "0 ms" not in failure["controller-reading"]["text"]
+    assert "timeout" in failure["controller-reading"]["text"]
+    reply = states["reply"]["elements"]
+    assert "TCP connect 0 ms" in reply["controller-reading"]["text"]
+    assert "HTTP total unknown" in reply["controller-reading"]["text"]
+    assert "Last good unknown" in reply["controller-age"]["text"]
+
+
+@needs_node
+def test_first_failed_frame_without_send_timing(tmp_path):
+    snap = playing()
+    snap["render"]["ddp"].update(frames_sent=1, frames_complete=0, frames_partial=0,
+                                frames_failed=1, send_errors=1, send_us_avg=0, send_us_max=0)
+    snap.update(ddp_frames_sent=1, anomalies=dict(snap["anomalies"], open=[]))
+    states = scenario(tmp_path, [push(snap, "first"), push(snap, "same")])
+    first = states["first"]["elements"]
+    assert first["send"]["text"] == "Send errors"
+    assert "1 new" in first["problem"]["text"]
+    assert "No send timing yet" in first["network"]["text"]
+    assert "1 attempt · 0 complete" in first["ddpStatus"]["text"]
+    assert "1 failed" in first["network"]["text"]
+    assert "New errors 0" in states["same"]["elements"]["network"]["text"]
+    assert "1 packet error total" in states["same"]["elements"]["ddpStatus"]["text"]
+
+
+@needs_node
 def test_ddp_error_delta_reset_and_incomplete_checks(tmp_path):
     data = playing()
     def sample(count):

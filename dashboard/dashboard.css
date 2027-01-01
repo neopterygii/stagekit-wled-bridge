@@ -221,6 +221,33 @@ nav a:focus-visible{outline-offset:-4px}
 #health .panel.alert{border-color:var(--red)}
 #health .panel.warn{border-color:var(--warn)}
 #health .panel+.panel{margin-top:16px}
+#review-panel :is(button,summary){min-height:44px;min-width:44px;max-width:100%}
+#priority-block{padding-top:12px;border-top:1px solid var(--line)}
+#priority-block p{margin-top:10px}
+#review-panel code{overflow-wrap:anywhere}
+#review-body button{min-height:44px;min-width:44px;max-width:100%}
+#review-body figure{margin:16px 0}
+#review-body figcaption{font-size:.9rem;color:var(--dim);overflow-wrap:anywhere}
+#review-body .row{flex-wrap:wrap}
+#review-worst{margin-top:12px}
+#review-worst:focus-visible{outline:3px solid var(--lime);outline-offset:3px}
+#health #review-status{color:var(--ink);margin-top:14px}
+#health #review-status:empty{border:0;margin:0}
+#review-bars{display:grid;grid-template-columns:repeat(61,minmax(0,1fr));gap:1px;
+  height:92px;margin-block:36px 12px;border-bottom:1px solid var(--edge)}
+#review-bars .second{position:relative;color:var(--lime);display:flex;align-items:flex-end}
+#review-bars .second::before{content:"";width:100%;height:var(--gap-height);background:currentColor}
+#review-bars .missing::before{height:2px;background:var(--edge)}
+#review-bars .unknown::before{height:10%;background:var(--dim)}
+#review-bars .partial::before{outline:1px solid currentColor;outline-offset:-1px;background:none}
+#review-bars .incomplete{color:var(--red)}
+#review-bars .probe::after,#review-bars .incomplete::after{position:absolute;left:50%;transform:translateX(-50%);
+  bottom:100%;white-space:pre;text-align:center;font:bold 14px/1 var(--mono);color:var(--ink)}
+#review-bars .probe::after{content:"•";bottom:calc(100% + 14px)}
+#review-bars .incomplete::after{content:"×";color:var(--red)}
+#review-bars .probe.incomplete::after{content:"•\a×";bottom:100%}
+@media(forced-colors:active){#review-bars .second::before{background:CanvasText}
+  #review-bars .partial::before{background:Canvas}}
 .activity p{margin-top:10px}
 #context,#diagnostic,#logic,#activity p,#bands small{color:var(--dim)}
 #strip,#strip-canvas{box-sizing:border-box}
