@@ -88,11 +88,13 @@ All settings are controlled via environment variables:
 | `YARG_LISTEN_PORT` | `36107` | UDP port for YARG lighting data |
 | `WLED_HOST` | `192.168.1.100` | IP address of your WLED controller |
 | `WLED_DDP_PORT` | `4048` | DDP port on WLED (default is fine) |
+| `DDP_PRIORITY` | `off` | Set `cs4` to request priority for outgoing DDP packets. Restart between songs. See the [priority trial](tools/RUNBOOK.md#try-ddp-priority). |
 | `LED_COUNT` | `120` | Total number of LEDs on the strip |
 | `TARGET_FPS` | `40` | Render/DDP frame rate |
 | `GLOBAL_BRIGHTNESS` | `255` | Master brightness (0–255) |
 | `STATUS_HOST` | `0.0.0.0` | Bind address for the web status page |
 | `STATUS_PORT` | `8080` | HTTP port for the status page |
+| `OUTPUT_HISTORY` | `1` | Keep the last minute of output timing in memory for Health. Set `0` to turn recording and review off. |
 | `IDLE_TIMEOUT` | `1800` | Seconds of no YARG packets before WLED is powered off (0 = disabled) |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
 | `SETTINGS_FILE` | `/data/settings.json` | Where to store runtime settings (brightness, palette, FPS, direction) |
@@ -254,6 +256,35 @@ reply is lost or another tab changes the same field, compare the draft with
 **Current**. Choose **Retry** to resubmit that edit or **Use current** to
 discard it. Reconnecting requires a fresh status before controls unlock and
 leaves interrupted edits for review.
+
+### Output timing
+
+After a skip, open **Health → Review last minute**. The bridge records timing
+even with the dashboard closed. A restart clears the window.
+
+`GET /api/status` and each `/events` update include these readings. Older
+bridges may omit them. A `null` reading means unknown.
+
+| Field | What it tells you |
+|---|---|
+| `signal_path` | Last complete second of `input`, `render` and `send`. Compare render and send gaps with the frame interval and check `send.incomplete`. Still available with history off. |
+| `render.ddp` | `frames_sent` counts attempts. `frames_complete`, `frames_partial` and `frames_failed` count local results. `send_errors` counts packet errors. `priority.requested` is `off` or `cs4`. `priority.state` is `off`, `set` (confirmed locally) or `unavailable` (sending unmarked). |
+| `controller` | Latest info check. `age_s` and `last_good_age_s` date the latest attempt and success. `resolve_ms` and `tcp_ms` time setup. `http_ms` includes setup through body read. Check `failed_phase` and `error` on failure. `live`, `mode`, `source_match`, `uptime_s` and `fps` are unknown then. The block is `null` before the first check. |
+| `test_ended_age_s` | Seconds since the last test ended, or `null` before one has ended. |
+
+`GET /api/output-history` returns one uncached snapshot. With recording off
+it returns `{"enabled": false}`. Otherwise it includes local `priority`,
+controller check intervals (`probes`), the worst gaps (`worst`) and one-second
+`bins` from oldest to newest. Up to 60 full seconds precede the current
+partial second (`t: 0`). Check `covered_ms` before comparing counts. Input
+gaps count while connected and send gaps while live. A gap falls in the
+second it ends, or the current one if still open. Check `output` for
+`live`, `idle`, `off` or `mixed` before interpreting a quiet second.
+
+A complete send means the local socket accepted every packet. Delivery and
+display timing remain unknown. `source_match` reports whether WLED's latest
+sender matches the bridge. It is `null` if either side is unknown. The timing
+snapshot excludes addresses and packet contents.
 
 ### Anomaly Detection
 

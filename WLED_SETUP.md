@@ -63,8 +63,12 @@ mirrored or reversed) each time it takes the strip live.
 | **Disable realtime gamma correction** | ✅ Checked | The bridge's colours are tuned with WLED's gamma out of the path |
 | Realtime LED offset | **0** | |
 
-The *Network DMX input* block on the same page (E1.31 / Art-Net type, port,
-universe, *Skip out-of-sequence packets*) does not affect DDP. Leave it alone.
+Leave *Network DMX input* alone. In WLED 16.1.0 its
+[Skip out-of-sequence packets setting](https://github.com/wled/WLED/blob/v16.1.0/wled00/cfg.cpp#L609-L629)
+also affects [DDP](https://github.com/wled/WLED/blob/v16.1.0/wled00/e131.cpp#L20-L94).
+The bridge cycles through sequence numbers 1–15. The filter rejects the
+four numbers just behind the last accepted one, including across wrap.
+It can discard a fresh frame after a burst of loss and still accept an older one.
 
 Everything else on the page — WLED broadcast, MQTT, Hue, Alexa — is unused.
 The bridge switches *Receive* sync off in the live state itself, so another

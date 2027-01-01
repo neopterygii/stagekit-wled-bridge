@@ -3,8 +3,8 @@
 Built for the "WLED drifts out of sync after hours of DDP" backlog item, whose
 first step is evidence rather than code. Pair it with `python -m replay.cli
 capture.jsonl --loop` so a long stream can be soaked without playing a 4-hour
-game session, then read the two sides against each other: if bridge-side timing
-stays flat while the device's numbers move, the device is proven guilty.
+game session, then compare bridge timing with controller replies. A slow reply
+can reflect delay anywhere along the round trip.
 
     python -m tools.wled_soak log --out soak.jsonl
     python -m tools.wled_soak log --out soak.jsonl --interval 15 --duration 4h
@@ -66,9 +66,7 @@ def parse_duration(text: str) -> float:
 def _get_json(url: str, timeout: float = 5.0):
     """GET and decode JSON. Returns (data, None) or (None, reason).
 
-    Sets `_last_http_ms` to the round trip. On an ESP32 that is a usable proxy
-    for main-loop health: the web server is serviced from the same loop as the
-    strip, so a device that has bogged down answers HTTP late.
+    Record the whole request through body read, including network and device time.
     """
     global _last_http_ms
     _last_http_ms = None
@@ -88,15 +86,8 @@ _last_http_ms: float | None = None
 def tcp_rtt_ms(host: str, port: int = 80, timeout: float = 3.0) -> float | None:
     """Time a bare TCP connect. None if it fails.
 
-    This is the transport-vs-firmware discriminator. On an ESP32 the TCP
-    handshake is completed by lwIP (and, for the async web server, by the
-    AsyncTCP task) — largely *below* the Arduino `loop()`. Serving an HTTP
-    response needs `loop()` to actually run. So:
-
-      - both climb together  -> the network path is the problem, and moving to
-        a wired board would very likely fix it;
-      - HTTP climbs while TCP stays flat -> packets are arriving fine and the
-        firmware's main loop is blocking, which ethernet does **not** fix.
+    This probe runs before the HTTP request on a separate connection.
+    It can catch slow connection setup but misses later stalls.
     """
     sock = socket.socket()
     sock.settimeout(timeout)
@@ -137,7 +128,7 @@ def sample_wled(host: str) -> dict:
 
 
 def sample_bridge(addr: str) -> dict:
-    """Read the bridge-side timing that rules the host in or out."""
+    """Read local timing for comparison with the controller probes."""
     data, err = _get_json(f"http://{addr}/api/status")
     if data is None:
         return {"error": err}
@@ -364,18 +355,12 @@ def _paired(flat: list[dict], *keys: str) -> tuple[list, ...]:
 
 
 def _transport_lines(flat: list[dict]) -> list[str]:
-    """Say whether the device's stalls look like network or like firmware.
-
-    The question this answers is a purchasing one: a wired controller removes
-    the WiFi hop, so it fixes transport problems and does nothing at all for a
-    blocked `loop()`. Splitting TCP connect time (below the sketch) from HTTP
-    reply time (needs the sketch) is what separates them.
-    """
+    """Compare two separate probes during the slowest HTTP replies."""
     http, tcp = _paired(flat, "wled.http_ms", "wled.tcp_ms")
     if len(http) < 10:
-        return ["  transport vs firmware: not enough paired TCP/HTTP samples yet."]
+        return ["  TCP and HTTP timing: not enough paired TCP/HTTP samples yet."]
 
-    lines = ["  transport vs firmware (does a wired board help?):"]
+    lines = ["  TCP and HTTP timing (separate connections):"]
     lines.append(f"    device TCP connect   median {statistics.median(tcp):6.1f} ms   "
                  f"p95 {_pct(tcp, 0.95):7.1f} ms")
     lines.append(f"    device HTTP reply    median {statistics.median(http):6.1f} ms   "
@@ -406,12 +391,10 @@ def _transport_lines(flat: list[dict]) -> list[str]:
             f"otherwise ({ratio:.1f}x)"
         )
         if ratio >= 2.0:
-            lines.append("    => TCP rose with HTTP: the network path is implicated. "
-                         "A wired board would likely help.")
+            lines.append("    A slow connect points to the network path or the controller's network stack.")
         else:
-            lines.append("    => TCP stayed flat while HTTP spiked: packets are "
-                         "arriving fine and the firmware's main loop is blocking. "
-                         "A wired board would NOT fix this on its own.")
+            lines.append("    A quick connect still leaves room for later network delay or application work.")
+    lines.append("    These separate probes cannot time DDP delivery or identify a single cause.")
     lines.append("     RSSI is link strength only — it cannot see channel "
                  "congestion, so a flat RSSI correlation does not by itself "
                  "clear WiFi.")
