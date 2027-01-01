@@ -45,6 +45,56 @@ def kinds(evs, level=None):
     return [e["kind"] for e in evs if e.get("phase") in ("start", "point") and (level is None or e["level"] == level)]
 
 
+@pytest.mark.parametrize("grace", [0, 15])
+def test_idle_deadline_after_loss_and_late_test(grace):
+    det = pm.Detector(kinds={"idle_failed"})
+
+    def sample(t, **fields):
+        data = snap(t, connected=t == 0)
+        data["wled_power"]["grace"] = grace
+        det.bridge(t, {**data, **fields})
+        return det.drain()
+
+    limit = grace + pm.IDLE_FAIL_EXTRA_S
+    sample(0)
+    sample(1)
+    assert not sample(1 + limit - .1)
+    assert kinds(sample(1 + limit)) == ["idle_failed"]  # older bridge
+    assert [e["phase"] for e in sample(900, test_active=True)] == ["end"]
+    assert not sample(901, test_active=True)
+    assert not sample(902, test_ended_age_s=0)
+    assert not sample(902 + limit - .1, test_ended_age_s=limit - .1)
+    events = sample(902 + limit, test_ended_age_s=limit)
+    assert kinds(events) == ["idle_failed"]
+    assert f"{grace}s grace" in events[0]["msg"]
+
+
+def test_idle_short_test_between_samples_and_later_disconnect():
+    det = pm.Detector(kinds={"idle_failed"})
+    det.bridge(0, snap(0))
+    det.bridge(1, snap(1, connected=False))
+    det.bridge(900, snap(900, connected=False, live=False))
+    det.bridge(901, dict(snap(901, connected=False), test_ended_age_s=.2))
+    assert not kinds(det.drain())
+    det.bridge(902, dict(snap(902), test_ended_age_s=1.2))
+    det.bridge(903, dict(snap(903, connected=False), test_ended_age_s=2.2))
+    det.bridge(977, dict(snap(977, connected=False), test_ended_age_s=76.2))
+    assert not kinds(det.drain())
+    det.bridge(978, dict(snap(978, connected=False), test_ended_age_s=77.2))
+    assert kinds(det.drain()) == ["idle_failed"]
+
+
+def test_idle_requires_a_previous_sender_and_handles_null_test_age():
+    det = pm.Detector(kinds={"idle_failed"})
+    for t in (0, 900):
+        det.bridge(t, dict(snap(t, connected=False), test_ended_age_s=None))
+    assert not kinds(det.drain())
+    det.bridge(901, snap(901))
+    det.bridge(902, dict(snap(902, connected=False), test_ended_age_s=None))
+    det.bridge(977, dict(snap(977, connected=False), test_ended_age_s=None))
+    assert kinds(det.drain()) == ["idle_failed"]
+
+
 def test_healthy_song_is_quiet_and_summarised():
     det = pm.Detector(BRIDGE_IP)
     det.title(0, "Song A")

@@ -80,6 +80,29 @@ def _recording(server):
 POST_PATHS = ["/api/test", "/api/power", "/api/settings", "/api/capture"]
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_output_history_cached_observations_only(monkeypatch, enabled):
+    monkeypatch.setattr(status_server, "OUTPUT_HISTORY", enabled)
+    power = Mock()
+
+    async def go(server, port):
+        server.tracker.render_thread = Mock()
+        server.tracker.render_thread.render_stats.return_value = {
+            "ddp": {"priority": {"requested": "off", "state": "off"}}}
+        return await _request(port, "GET", "/api/output-history")
+
+    status, head, body = _serve(go, wled_power=power)
+    assert status == 200 and "cache-control: no-store" in head
+    assert not power.mock_calls
+    data = json.loads(body)
+    if enabled:
+        assert data["enabled"] and data["bins"][-1]["t"] == 0
+        assert data["probes"] == []
+        assert data["priority"] == {"requested": "off", "state": "off"}
+    else:
+        assert data == {"enabled": False}
+
+
 # ── origin check ────────────────────────────────────────────────────────
 
 
@@ -339,6 +362,8 @@ def test_game_state_matches_status_and_events(monkeypatch, age, failed, state):
         assert "cache-control: no-store" in head and "access-control-" not in head
         power.power_snapshot.assert_called_once_with()
         direct = json.loads(body)
+        diagnostics = {"signal_path", "controller", "test_ended_age_s"}
+        assert diagnostics.isdisjoint(direct)
         assert direct["state"] == state and direct["output_live"] is (not failed)
         assert direct["bpm"] is None
         assert direct["wled"] == {"mode": "live", "reachable": True}
@@ -350,6 +375,8 @@ def test_game_state_matches_status_and_events(monkeypatch, age, failed, state):
         assert "cache-control: no-store" not in head
         full = json.loads(body)
         assert full["game_state"] == direct
+        assert diagnostics <= full.keys()
+        assert "bins" not in full and "probes" not in full
         assert {"settings", "preview", "wled_power", "capture", "version"} <= full.keys()
 
         reader, writer = await asyncio.open_connection(server.host, port)
@@ -360,7 +387,10 @@ def test_game_state_matches_status_and_events(monkeypatch, age, failed, state):
         try:
             event = await asyncio.wait_for(reader.readline(), timeout=5)
             assert event.startswith(b"data: ")
-            assert json.loads(event[6:])["game_state"] == direct
+            pushed = json.loads(event[6:])
+            assert pushed["game_state"] == direct
+            assert diagnostics <= pushed.keys()
+            assert "bins" not in pushed and "probes" not in pushed
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)

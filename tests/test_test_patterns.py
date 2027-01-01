@@ -258,6 +258,7 @@ def test_same_verse_lights_after_sweep(controls, exit_mode, monkeypatch):
         _fast_beats(monkeypatch)
         bridge, server = controls
         packet = build_packet(cue=CueByte.VERSE)
+        assert bridge.tracker.snapshot()["test_ended_age_s"] is None
         bridge.feed(packet)
         bridge.render_frame()
         bridge.advance_to(bridge.now + 0.5)
@@ -276,9 +277,11 @@ def test_same_verse_lights_after_sweep(controls, exit_mode, monkeypatch):
         await _spin()
         reason = {"stop": "", "timeout": "timeout", "takeover": "yarg"}[exit_mode]
         assert bridge.tracker.test_ended == reason
+        assert bridge.tracker.snapshot()["test_ended_age_s"] == 0
         assert bridge.engine.session == 2
         bridge.render_frame()
         bridge.advance_to(bridge.now + 0.5)
+        assert bridge.tracker.snapshot()["test_ended_age_s"] == .5
         assert any(bridge.render_frame())
         assert bridge.tracker.current_cue == CueByte.VERSE
 

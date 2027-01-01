@@ -96,6 +96,7 @@ def test_sequence_and_output_delay(monkeypatch):
         await task
         assert starting["beat_check"]["beat"] is None
         assert r.tracker.test_ended == "complete"
+        assert r.tracker.snapshot()["test_ended_age_s"] is not None
         assert "beat_check" not in r.tracker.snapshot()
         assert r.tracker.current_cue == CueByte.NO_CUE
         assert r.engine.last_beat_at == 0
@@ -139,6 +140,7 @@ def test_ends_without_an_extra_beat(monkeypatch, fault):
         assert task.done()
         assert not r.tracker.test_active
         assert r.tracker.test_ended == "unavailable"
+        assert r.tracker.snapshot()["test_ended_age_s"] is not None
         assert r.server._beat_task is None
         assert r.engine.last_beat_at == 0
     asyncio.run(run())

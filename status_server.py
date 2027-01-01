@@ -16,7 +16,9 @@ from http import HTTPStatus
 from typing import NamedTuple
 
 import beat_check
+from config import OUTPUT_HISTORY
 from dashboard import STATUS_HTML
+from output_history import OutputHistory
 from timing_feed import TimingFeed
 from protocol.yarg_packet import (
     CueByte, BeatByte, SceneIndexByte, StrobeSpeed, CameraCutSubject, CameraCutPriority,
@@ -202,10 +204,12 @@ class StatusTracker:
         # so only this can show YARG having stopped sending beats.
         self.beats_received = 0
         self.timing = TimingFeed()
+        self.history = OutputHistory(CONNECTED_TIMEOUT, OUTPUT_HISTORY, clock=lambda: time.monotonic())
         self._test_active = False
         self.test_pattern = ""
         # Completion or failure reason, empty during a test or after manual Stop.
         self.test_ended = ""
+        self.test_ended_at = None
         self.beat_check = None
         self.band_check = None
         # One-shot inputs (beat, bonus_effect, keyframe) the protocol is
@@ -328,6 +332,7 @@ class StatusTracker:
                   complete: bool = False) -> TimingFeed | None:
         """Return the event writer only for a trustworthy playing packet."""
         now = time.monotonic()
+        self.history.packet()
         if self._latest and self._latest.age(now) >= CONNECTED_TIMEOUT:
             self.timing.transition(*_classify(self._latest, False, self.test_active))
         if packet is None:
@@ -490,6 +495,9 @@ class StatusTracker:
             "test_active": test,
             "test_pattern": self.test_pattern,
             "test_ended": self.test_ended,
+            "signal_path": self.history.signal_path(now),
+            "controller": self.history.controller(now),
+            "test_ended_age_s": (now - self.test_ended_at if self.test_ended_at is not None else None),
             "beat_check_supported": True,
             "band_check_supported": True,
             "scene": _SCENE_NAMES.get(self.scene, "Unknown"),
@@ -812,6 +820,7 @@ class StatusServer:
         task, self._beat_task = self._beat_task, None
         if task is not None and task is not _current_task():
             task.cancel()
+        self.tracker.test_ended_at = time.monotonic()
         self.tracker.test_active = False
         self.tracker.test_pattern = ""
         self.tracker.test_ended = reason
@@ -1076,6 +1085,14 @@ class StatusServer:
             elif path == '/api/game-state' and method == 'GET':
                 game = self.tracker.game_state(wled_power=self.wled_power)
                 body = json.dumps(game, allow_nan=False).encode()
+                await self._send_response(writer, 200, 'application/json', body, no_store=True)
+            elif path == '/api/output-history' and method == 'GET':
+                thread = self.tracker.render_thread
+                priority = None
+                if self.tracker.history.enabled and thread is not None:
+                    priority = thread.render_stats().get("ddp", {}).get("priority")
+                history = self.tracker.history.snapshot(priority)
+                body = json.dumps(history, allow_nan=False).encode()
                 await self._send_response(writer, 200, 'application/json', body, no_store=True)
             elif path == '/api/status' and method == 'GET':
                 snap = self.tracker.snapshot(wled_power=self.wled_power,
