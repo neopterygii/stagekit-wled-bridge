@@ -110,7 +110,8 @@ def test_edges_open_gaps_and_work():
     history.frame("live", 60)
     history.sent(True)
     review = history.snapshot()
-    assert review["worst"]["input"] == {"ms": 250, "t": -3}
+    assert review["worst"]["input"] == {"ms": 3000, "t": 0}  # capped at the disconnect timeout
+    assert review["bins"][1]["input_gap_ms"] == 250
     assert review["worst"]["render"] == {"ms": 3125, "t": 0}
     assert review["bins"][-2]["send_gap_ms"] is None
     assert stalled["bins"][-1]["attempts"] == 0
@@ -247,3 +248,24 @@ def test_bad_measurement_cannot_interrupt_output():
     history.sent(True)
     assert history.dropped == 1
     assert history.snapshot()["bins"][-1]["complete"] == 1
+
+
+def test_input_that_stops_is_a_gap_even_after_the_sender_is_disconnected():
+    clock = Clock()
+    history = OutputHistory(3.0, clock=clock)
+    for elapsed in (.1, .2):
+        clock.at(elapsed)
+        history.packet()
+    clock.at(2.9)
+    assert history.snapshot()["worst"]["input"] == {"ms": 2700, "t": 0}
+    clock.at(8.5)
+    assert history.snapshot()["worst"]["input"] == {"ms": 3000, "t": -5}
+    history.packet()  # the sender comes back; the earlier silence stays on record
+    clock.at(8.51)
+    history.packet()
+    report = history.snapshot()
+    assert report["worst"]["input"] == {"ms": 3000, "t": -5}
+    assert report["bins"][-1]["input_gap_ms"] == 10
+    clock.at(100)
+    assert all(row["t"] + 100 > 11 for row in report["bins"])
+    assert {row["input_gap_ms"] for row in history.snapshot()["bins"]} == {None}

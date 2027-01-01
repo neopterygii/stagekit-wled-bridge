@@ -38,6 +38,16 @@ touching a setting: fast and slow blackouts now go fully dark. It covers the cha
   Drums, guitar, bass, keys and vocals each get their own fifth of the strip,
   the same places the camera cuts use. Notes, performer highlights and the
   vocal ribbon follow it. Switching it off brings back the usual look.
+- **Review the last minute.** After a skip, open *Health → Review last minute*.
+  It shows whether YARG went quiet, the bridge fell behind, a send failed or the
+  controller answered slowly, even if no page was open. It cannot see whether
+  light arrived. `OUTPUT_HISTORY=0` turns the recording off.
+- **Packet priority, off by default.** `DDP_PRIORITY=cs4` asks the network to
+  send light packets sooner, which may help on busy Wi-Fi. The runbook has a
+  trial to follow and how to undo it. The packets' contents and timing do not
+  change.
+- **Slow controller replies say where the time went:** finding the controller,
+  connecting, or waiting for the answer.
 - **Band check.** *Check → Start band check* gives each part a two-second turn,
   then drums and vocals together, with YARG not sending. It stops by itself
   after 12 seconds, and at once if YARG starts.
@@ -83,6 +93,10 @@ touching a setting: fast and slow blackouts now go fully dark. It covers the cha
 
 ### Fixed
 
+- Starting a test long after YARG stopped no longer raises a false warning that
+  the idle look did not start.
+- Failed sends are counted from the first one. They stayed at zero until a send
+  succeeded.
 - **A late Stop no longer blanks the strip.** Stopping when no test was running
   could leave it dark mid-song until the next cue change.
 - **The strip no longer stays dark after a test.** If a song came back on the

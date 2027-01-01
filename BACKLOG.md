@@ -62,8 +62,8 @@ synthetic input: a vocal, bonus or paused sweep shines through a blackout, and
 stopping a test can leave the strip dark when the game returns on the same cue.
 
 **Pushes 5 to 7** ([plan](docs/design/pushes-5-to-7.md), Codex Astra and Claude, 2026-12-31).
-Push 5, Catch the skip (`feature`, `bugfix`): IN PROGRESS (Codex and Claude, 2027-01-01; branch
-`push5/integration`, parts 5A to 5D). Pushes 6, Recover cleanly (`hardening`), and 7, Full circuit
+Push 5, Catch the skip (`feature`, `bugfix`): IN PROGRESS (Codex and Claude, 2027-01-01; built
+on `push5/integration`, not merged; priority not yet tried with light packets on the rig). Pushes 6, Recover cleanly (`hardening`), and 7, Full circuit
 (`feature`): OPEN.
 
 In order:

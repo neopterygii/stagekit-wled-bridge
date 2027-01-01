@@ -69,6 +69,8 @@ class OutputHistory:
         self._bins = deque([_Bin(0)], maxlen=WINDOW + 2 if enabled else 2)
         self._packet = self._render = self._send = None
         self._probes = deque(maxlen=WINDOW + 1)
+        # When input went quiet for the whole connected timeout. Each loss needs that long, so this is bounded.
+        self._losses = deque(maxlen=WINDOW + 1)
         self._controller = self._good = None
         self.dropped = 0
 
@@ -85,8 +87,11 @@ class OutputHistory:
         now = self._clock()
         b = self._current(now)
         b.input += 1
-        if self._packet is not None and now - self._packet < self._timeout:
-            b.input_gap_ms = _gap(self._packet, now, b.input_gap_ms)
+        if self._packet is not None:
+            if now - self._packet < self._timeout:
+                b.input_gap_ms = _gap(self._packet, now, b.input_gap_ms)
+            else:
+                self._losses.append(self._packet + self._timeout)
         self._packet = now
 
     @_observe
@@ -182,6 +187,12 @@ class OutputHistory:
             bins[-1] = replace(bins[-1])
             probes = list(self._probes)
             packet, render, send = self._packet, self._render, self._send
+            losses = list(self._losses)
+
+        # Input that stops altogether counts up to the moment the sender is called disconnected.
+        if packet is not None and now - packet >= self._timeout:
+            losses.append(packet + self._timeout)
+        lost = {int(at - self._start) for at in losses}
 
         elapsed = now - self._start
         newest = int(elapsed)
@@ -201,7 +212,10 @@ class OutputHistory:
                 b.render_gap_ms = _gap(render, now, b.render_gap_ms)
                 if b.output == "live":
                     b.send_gap_ms = _gap(send, now, b.send_gap_ms)
-            rows.append(b.row(newest, int((elapsed - newest) * 1000) if second == newest else 1000))
+            row = b.row(newest, int((elapsed - newest) * 1000) if second == newest else 1000)
+            if second in lost:
+                row["input_gap_ms"] = max(row["input_gap_ms"] or 0, _ms(self._timeout * 1000))
+            rows.append(row)
 
         worst = {}
         for path in ("input", "render", "send"):
