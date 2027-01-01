@@ -14,10 +14,142 @@ OK = {"body": {"status": "ok", "message": "Updated"}}
 SET = "/api/settings"
 TEST = "/api/test"
 POWER = "/api/power"
+OUTPUT_HISTORY = "/api/output-history"
 
 
 def event(name, kind="click", **kwargs):
     return {"id": name, "event": kind, **kwargs}
+
+
+def history_status():
+    return dict(idle_snapshot(), signal_path=dict(
+        window_s=1, history=True, input=dict(packets=0, gap_ms=None),
+        render=dict(gap_ms=16.7, work_ms=0.5),
+        send=dict(attempts=0, complete=0, incomplete=0, gap_ms=None)), controller=None)
+
+
+def output_history(ms=262):
+    second = dict(t=-14, covered_ms=1000, output="live", input=88, input_gap_ms=ms, renders=60,
+                  render_gap_ms=17.2, work_ms=1.8, attempts=60, complete=59, send_gap_ms=17,
+                  target_ms=16.7)
+    quiet = dict(second, output="off", input=0, input_gap_ms=None, attempts=0,
+                 complete=0, send_gap_ms=None)
+    bins = [second] + [dict(quiet, t=t) for t in range(-13, 0)]
+    bins.append(dict(quiet, t=0, covered_ms=312, renders=18))
+    return dict(enabled=True, window_s=60, uptime_s=14.312, priority=dict(requested="cs4", state="set"),
+                bins=bins,
+                probes=[dict(start_s=-14.3, end_s=-13.7, resolve_ms=0.1, tcp_ms=4, http_ms=612,
+                             failed_phase=None)],
+                worst=dict(input=dict(ms=ms, t=-14), render=None, send=dict(ms=17, t=-14)))
+
+
+def test_review_freezes_once_and_keeps_live_status(tmp_path):
+    snap = history_status()
+    states = scenario(tmp_path, [
+        push(snap), {"hash": "#health", "save": "arrived"},
+        event("review-open", save="opened"), {"advance": 2000},
+        push(dict(snap, controller=None, packets_per_sec=23)), {"advance": 1500, "save": "live"},
+        event("review-refresh", save="refreshed"), event("review-close", save="closed"),
+    ], responses={OUTPUT_HISTORY: [{"body": output_history()}, {"body": output_history(901)}]},
+        trace=["review-status"], inspectChildren=["review-bars"])
+    assert not states["arrived"]["requests"]
+    opened = states["opened"]
+    assert opened["focus"] == "review-worst"
+    el = opened["elements"]
+    assert "Input" in el["review-worst"]["text"] and "262 ms" in el["review-worst"]["text"]
+    assert "14 s" in el["review-worst"]["text"]
+    assert "ready" in el["review-status"]["text"]
+    assert sum("ready" in line[-1] for line in opened["trace"]) == 1
+    assert "CS4 set locally" in el["review-info"]["text"]
+    assert "612 ms" in el["review-probes"]["text"]
+    bars = el["review-bars"]["children"]
+    assert len(bars) == 61
+    assert "missing" in bars[0]["cls"] and "partial" in bars[-1]["cls"]
+    assert "probe" in bars[-16]["cls"] and "probe" in bars[-15]["cls"]
+    assert "incomplete" in bars[-15]["cls"]
+    assert "312 ms" in el["review-seconds"]["text"]
+    assert "0 attempts · 0 complete" in el["review-last"]["text"]
+    assert "Gap unknown" in el["review-last"]["text"]
+    assert "17.2 ms" in el["review-seconds"]["text"]
+    assert "23 packets/s" in states["live"]["elements"]["packets"]["text"]
+    assert states["live"]["trace"] == opened["trace"]
+    assert states["live"]["elements"]["review-bars"] == el["review-bars"]
+    assert "901 ms" in states["refreshed"]["elements"]["review-worst"]["text"]
+    assert states["closed"]["focus"] == "review-open"
+    requests = states["closed"]["requests"]
+    assert [(r["url"], r["method"], r["cache"]) for r in requests] == [(OUTPUT_HISTORY, "GET", "no-store")]*2
+
+
+def test_review_late_close_reopen_and_lost_stream(tmp_path):
+    snap = history_status()
+    states = scenario(tmp_path, [
+        push(snap), {"hash": "#health"}, event("review-open"), event("review-close"),
+        {"advance": 100, "save": "late"}, event("review-open"),
+        event("review-refresh"), {"advance": 200, "save": "latest"},
+        event("review-refresh"), {"advance": 3000, "save": "offline"},
+        {"advance": 1100}, push(snap, "back"), event("review-refresh", save="retry"),
+    ], responses={OUTPUT_HISTORY: [
+        {"delay": 50, "body": output_history()}, {"delay": 100, "body": output_history()},
+        {"body": output_history(903)}, {"delay": 4000, "body": output_history()},
+        {"body": output_history(700)}]})
+    assert states["late"]["focus"] == "review-open"
+    assert "ignored" in states["late"]["elements"]["review-status"]["text"].lower()
+    assert states["late"]["elements"]["review-body"]["hidden"]
+    assert "903 ms" in states["latest"]["elements"]["review-worst"]["text"]
+    assert "unavailable" in states["offline"]["elements"]["review-status"]["text"].lower()
+    assert "262 ms" not in states["back"]["elements"]["review-worst"]["text"]
+    assert "700 ms" in states["retry"]["elements"]["review-worst"]["text"]
+
+
+def test_review_errors_off_old_bridge_and_partial_coverage(tmp_path):
+    snap = history_status()
+    empty = dict(output_history(), bins=[], probes=[], worst=dict(input=None, render=None, send=None))
+    replies = [{"status": 404}, {"body": {"enabled": False}}, {"reject": "offline"},
+               {"raw": "{"}, {"status": 500}, {"body": empty}]
+    states = scenario(tmp_path, [push(snap), {"hash": "#health"}, event("review-open", save="0")] +
+                      [event("review-refresh", save=str(i)) for i in range(1, len(replies))],
+                      responses={OUTPUT_HISTORY: replies})
+    for i, expected in enumerate(["support", "off", "failed", "failed", "failed", "coverage"]):
+        el = states[str(i)]["elements"]
+        assert expected in el["review-status"]["text"].lower()
+        assert not el["review-refresh"]["disabled"]
+        assert el["review-result"]["hidden"]
+
+
+def test_review_partial_first_second_and_stale_status(tmp_path):
+    snap = history_status()
+    report = output_history()
+    first = dict(report["bins"][-1], renders=0, work_ms=None, render_gap_ms=None)
+    report.update(bins=[first], probes=[], uptime_s=0.312, worst=dict(input=None, render=None, send=None))
+    states = scenario(tmp_path, [
+        push(snap), {"hash": "#health"}, event("review-open", save="partial"),
+        {"advance": 3000, "save": "stopped"}, event("review-close", save="closed"),
+        {"advance": 1000}, push(snap, "again"), event("review-open", save="reopen"),
+    ], responses={OUTPUT_HISTORY: [{"body": report}, {"body": output_history()}]},
+        inspectChildren=["review-bars"])
+    el = states["partial"]["elements"]
+    assert "unknown" in el["review-worst"]["text"].lower()
+    assert "No controller samples" in el["review-probes"]["text"]
+    assert "partial" in el["review-bars"]["children"][-1]["cls"]
+    assert "unknown" in el["review-bars"]["children"][-1]["cls"]
+    assert "0 ms" not in el["review-last"]["text"]
+    offline = states["stopped"]["elements"]
+    assert not offline["review-disconnected"]["hidden"]
+    assert offline["review-refresh"]["disabled"] and not offline["review-result"]["hidden"]
+    assert states["closed"]["focus"] == "review-open"
+    assert len(states["again"]["requests"]) == 1
+    assert len(states["reopen"]["requests"]) == 2
+
+
+def test_review_timeout_ignores_late_success(tmp_path):
+    snap = history_status()
+    states = scenario(tmp_path, [
+        push(snap), {"hash": "#health"}, event("review-open"), {"advance": 2400}, push(snap),
+        {"advance": 2700, "save": "timeout"}, push(snap), {"advance": 1000, "save": "late"},
+    ], responses={OUTPUT_HISTORY: [{"delay": 6000, "body": output_history()}]})
+    for state in states.values():
+        assert "timed out" in state["elements"]["review-status"]["text"]
+        assert state["elements"]["review-result"]["hidden"]
 
 
 def edit(value, name="brightness-slider", **kwargs):

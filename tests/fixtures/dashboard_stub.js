@@ -94,6 +94,7 @@ class El extends Target {
   get textContent() { return this._text; }
   set textContent(value) {
     this._text = String(value);
+    this.children.length = 0;
     if (input.trace?.includes(this.id)) trace.push([clock,this.id,this._text]);
   }
   get id() { return this._id; }
@@ -254,7 +255,7 @@ async function advance(ms) {
 
 const requests = [];
 function fetch(url, options = {}) {
-  requests.push({ url, method: options.method || 'GET', body: options.body, at: clock });
+  requests.push({ url, method: options.method || 'GET', body: options.body, cache: options.cache, at: clock });
   const queue = input.responses?.[url];
   if (queue && !queue.length) throw new Error('no scripted response left for ' + url);
   const reply = queue ? queue.shift() : { body: input.routes?.[url] ?? { ok: true } };
@@ -319,6 +320,9 @@ function dump() {
     out[id] = { text: String(el.textContent), cls: el.className, html: el.innerHTML, lit: el.lit,
                 hidden: !!el.hidden, attrs: el.attrs,
                 kids: el.children.length, value: el.value, checked: el.checked, disabled: el.disabled };
+    if (input.inspectChildren?.includes(id)) {
+      out[id].children = el.children.map(c => ({ cls: c.className, title: c.title }));
+    }
   }
   return out;
 }

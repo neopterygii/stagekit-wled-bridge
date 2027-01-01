@@ -29,7 +29,7 @@ const healthView = (() => {
     render_stutter: ['Renderer missing frames', 'The renderer skipped frames or took too long between them.'],
     ddp_errors: ['Frame send failed', 'The bridge reported errors while sending lighting data.'],
     low_pps: ['Slow game stream', 'Packets are arriving well below the usual game rate.'],
-    idle_failed: ['Idle look did not start', 'The sender stopped but the bridge has not handed control back to WLED.'],
+    idle_failed: ['Idle handoff overdue', 'The sender stopped but the bridge has not handed control back to WLED.'],
     held_orphan: ['Lighting cue still held', 'The bridge kept a cue long after the last packet.'],
     wled_heap_low: ['Controller memory low', 'WLED has little working memory left.'],
     wled_weak_wifi: ['Weak controller signal', 'WLED reported a weak Wi-Fi connection.'],
@@ -49,7 +49,23 @@ const healthView = (() => {
     labelCase(text(e.kind).replace(/_/g,' '));
   const explanation = e => Object.hasOwn(messages,e.kind) ? messages[e.kind][1] : '';
   const plural = (n,label) => num(n)+' '+label+(n===1 ? '' : 's');
-  const advice = e => Object.hasOwn(routes,e.cls) ? routes[e.cls] : 'Compare the four steps in Signal path.';
+  function slowReply(sample) {
+    if (sample?.tcp_ms > 500) return 'Slow connect. Check the path or the controller’s network stack. Compare a wired peer during play.';
+    if (sample?.resolve_ms > 500) return 'Name resolution was slow. Check the resolver.';
+    if (Number.isFinite(sample?.tcp_ms)) {
+      return 'Quick connect. Compare return traffic and controller application load. Either may delay the reply.';
+    }
+    return 'Check the network path and controller response time.';
+  }
+  function advice(e,d) {
+    if (e.kind === 'idle_failed') return lines([
+      'Check the idle grace setting and the last power request.',
+      Number.isFinite(d.test_ended_age_s) && 'Last test ended '+num(Math.floor(d.test_ended_age_s),' s ago.'),
+    ]);
+    if (e.kind === 'wled_slow_http') return slowReply(d.controller);
+    if (e.kind === 'ddp_errors') return 'Check the local route and output settings.';
+    return Object.hasOwn(routes,e.cls) ? routes[e.cls] : 'Compare the four steps in Signal path.';
+  }
   function timestamp(t) {
     if (!Number.isFinite(t)) return '—';
     const date = new Date(t*1000);
@@ -125,6 +141,232 @@ const healthView = (() => {
     }
   };
 
+  const reading = (value,unit) => Number.isFinite(value) ? num(value,unit) : 'unknown';
+  function priorityLabel(priority) {
+    if (priority?.state === 'off' && priority.requested === 'off') return 'Off';
+    if (priority?.requested === 'cs4') {
+      if (priority.state === 'set') return 'CS4 set locally';
+      if (priority.state === 'unavailable') return 'CS4 unavailable';
+    }
+    return 'Unknown';
+  }
+  function sampleTimes(sample) {
+    return 'Resolve '+reading(sample.resolve_ms,' ms')+' · TCP connect '+reading(sample.tcp_ms,' ms')+
+      ' · HTTP total '+reading(sample.http_ms,' ms');
+  }
+  let received, ageTimer;
+  function countAge() {
+    const sample = desk.model.data?.controller;
+    const elapsed = (performance.now()-received)/1000;
+    const ago = age => Number.isFinite(age) ? Math.floor(age+elapsed)+' s ago' : 'unknown';
+    put('controller-age','Sample '+ago(sample?.age_s)+' · Last good '+ago(sample?.last_good_age_s));
+    if (desk.view === 'health' && [sample?.age_s,sample?.last_good_age_s].some(Number.isFinite)) {
+      ageTimer = setTimeout(countAge,1000);
+    }
+  }
+  function readings(m,reason) {
+    const d = m.data || {};
+    const s = d.signal_path, c = d.controller, priority = d.render?.ddp?.priority;
+    const panel = byId('review-panel');
+    if (m.online) panel.hidden = !objectBlock(s) && !objectBlock(priority) && !('controller' in d);
+    put('path-heading',panel.hidden ? 'Signal path' : 'Bridge details');
+    put('signal-output',m.output);
+    byId('signal-output').classList.toggle('error',m.stopped || m.sendError);
+    byId('priority-block').hidden = !objectBlock(priority) && !objectBlock(s);
+    byId('controller-block').hidden = !('controller' in d) && !s;
+    byId('signal-window').hidden = !s && m.online;
+    if (!m.online) put('signal-window','Status unavailable');
+    if (s) put('signal-window',lines([
+      'Last '+reading(s.window_s,' s')+' · Longest gaps and render work',
+      'YARG · '+plural(s.input?.packets,'packet')+' · '+reading(s.input?.gap_ms,' ms gap'),
+      'Render · '+reading(s.render?.gap_ms,' ms gap')+' · '+reading(s.render?.work_ms,' ms work'),
+      plural(s.send?.attempts,'attempt')+' · '+num(s.send?.complete,' complete at socket')+
+        ' · '+num(s.send?.incomplete,' incomplete'),
+      Number.isFinite(s.send?.gap_ms) ? num(s.send.gap_ms,' ms longest send gap') : 'Send gap unknown',
+      s.input?.packets === 0 && m.connected && 'No game packets in this window. Check the game stream.',
+      Number.isFinite(d.render?.target_ms) && s.render?.work_ms > d.render.target_ms &&
+        'Render work exceeded the frame budget. Check renderer stalls below.',
+      s.send?.incomplete > 0 && 'Local send incomplete. Check DDP errors below.',
+      '— means unknown. The bridge cannot see the LEDs.',
+    ]));
+    put('packet-priority',priorityLabel(priority));
+    byId('packet-priority').classList.toggle('amber',priority?.state === 'unavailable');
+    const note = priority?.state === 'unavailable' ? 'The bridge uses the system default.' :
+      priority?.state === 'off' ? 'The bridge leaves network priority unchanged.' :
+      priority?.state === 'set' ? 'Only lighting packets request priority.' : '';
+    put('priority-note',lines([note,'The network may ignore packet priority.']));
+    if (reason === 'snapshot') received = performance.now();
+    if (reason !== 'paint') {
+      clearTimeout(ageTimer);
+      byId('controller-age').hidden = !c;
+      if (c) countAge();
+    }
+    if (!c) {
+      put('controller-reading',c === null ? 'No sample yet.' : 'Controller sample unknown.');
+      return;
+    }
+    put('controller-reading',lines([
+      c.failed_phase && 'Check failed during '+text(c.failed_phase)+' · '+text(c.error),
+      sampleTimes(c),
+      c.http_ms > 500 && 'Slow controller reply. '+slowReply(c),
+      'Realtime '+flag(c.live)+' · Mode '+(text(c.mode) || '—')+' · Source match '+flag(c.source_match),
+      'Uptime '+reading(c.uptime_s,' s')+' · '+reading(c.fps,' FPS'),
+      c.source_match === false && 'Check for a second sender.',
+      '— means unknown. This status check cannot confirm frame delivery.',
+    ]));
+  }
+
+  const paths = ['input','render','send'];
+  const relative = t => t === 0 ? 'current second' : Number.isFinite(t) ? -t+' s back' : 'unknown time';
+  function worstGaps(worst) {
+    const gaps = paths.filter(key => Number.isFinite(worst?.[key]?.ms));
+    if (!gaps.length) return 'Worst gap unknown.';
+    gaps.sort((a,b) => worst[b].ms-worst[a].ms);
+    const key = gaps[0];
+    return 'Worst gap · '+labelCase(key)+' '+num(worst[key].ms,' ms')+' · '+relative(worst[key].t);
+  }
+
+  function secondReading(b) {
+    return lines([
+      relative(b.t)+' · '+reading(b.covered_ms,' ms')+' covered · '+(text(b.output) || 'unknown output'),
+      'Input '+num(b.input)+' · Gap '+reading(b.input_gap_ms,' ms'),
+      'Renders '+num(b.renders)+' · Gap '+reading(b.render_gap_ms,' ms')+
+        ' · Work '+reading(b.work_ms,' ms')+' · Budget '+reading(b.target_ms,' ms'),
+      'Send '+plural(b.attempts,'attempt')+' · '+num(b.complete,' complete at socket')+' · Gap '+reading(b.send_gap_ms,' ms'),
+    ]);
+  }
+  function drawReview(report) {
+    const bins = new Map(list(report.bins).filter(b => Number.isInteger(b.t)).map(b => [b.t,b]));
+    const first = Math.min(...bins.keys());
+    const probes = list(report.probes);
+    const bars = byId('review-bars');
+    bars.textContent = '';
+    const rows = [];
+    const peak = b => Math.max(...paths.map(key => b[key+'_gap_ms']).filter(Number.isFinite));
+    const scale = Math.max(...Array.from(bins.values()).filter(b => b.covered_ms > 0).map(peak));
+    for (let t=-60; t<=0; ++t) {
+      const b = bins.get(t);
+      const bar = document.createElement('span');
+      const covered = Number.isFinite(b?.covered_ms) && b.covered_ms > 0;
+      const sample = probes.some(p => Number.isFinite(p.start_s) && Number.isFinite(p.end_s) &&
+        p.start_s < t+1 && p.end_s >= t);
+      bar.className = 'second';
+      if (!covered) {
+        bar.classList.add('missing');
+      } else {
+        const gap = peak(b);
+        if (b.covered_ms < 1000) bar.classList.add('partial');
+        if (Number.isFinite(b.complete) && b.attempts > b.complete) bar.classList.add('incomplete');
+        if (Number.isFinite(gap)) bar.style.setProperty('--gap-height',Math.max(6,100*gap/(scale || 1))+'%');
+        else bar.classList.add('unknown');
+      }
+      if (sample) bar.classList.add('probe');
+      bar.title = (covered ? secondReading(b) : relative(t)+' · No coverage')+
+        (sample ? ' · Controller sample' : '');
+      if (t>=first) rows.push(bar.title);
+      bars.appendChild(bar);
+    }
+    put('review-key','One bar per second. Taller bars show longer gaps. Peak '+reading(scale,' ms')+
+      '. Dash = no coverage. Outline = partial second. × = incomplete send. '+
+      'Dot = controller check. Short line = unknown gap.');
+    const latest = bins.get(0) || bins.get(-1);
+    put('review-time','Frozen · '+new Date().toLocaleTimeString());
+    put('review-last',latest?.covered_ms > 0 ? secondReading(latest) : 'Latest second unavailable.');
+    put('review-info',lines([
+      'Bridge uptime '+reading(report.uptime_s,' s')+' · Packet priority · '+priorityLabel(report.priority),
+      'Gaps count where they end or are still open. Delivery and visible timing are unknown.',
+      'Input gaps count while connected. Send gaps count during live output. — means unknown.',
+    ]));
+    put('review-seconds',rows.join('\n\n'));
+    put('review-probes',probes.map(p => lines([
+      num(p.start_s,' s')+' to '+num(p.end_s,' s')+' · '+(text(p.failed_phase) || 'Status check'),
+      sampleTimes(p), p.http_ms > 500 && slowReply(p),
+    ])).join('\n\n') || 'No controller samples recorded.');
+  }
+
+  const opener = byId('review-open'), refreshButton = byId('review-refresh');
+  const body = byId('review-body'), result = byId('review-result');
+  let pending;
+  function finishReview(message) {
+    pending = null;
+    put('review-status',message);
+  }
+  async function loadReview() {
+    // Refresh supersedes an older request even if its body is already being decoded.
+    pending?.abort();
+    const request = new AbortController();
+    pending = request;
+    const timeout = setTimeout(() => {
+      request.abort();
+      if (pending === request) finishReview('Review timed out. Refresh to try again.');
+    },5000);
+    result.hidden = true;
+    put('review-status','Loading last minute…');
+    try {
+      const response = await fetch('/api/output-history',{cache:'no-store', signal:request.signal});
+      if (request !== pending) return;
+      if (response.status === 404) return finishReview('This bridge does not support output history.');
+      if (!response.ok) throw Error('History unavailable');
+      const report = await response.json();
+      if (request !== pending) return;
+      if (report?.enabled === false) return finishReview('Output history is off.');
+      if (report?.enabled !== true || !Array.isArray(report.bins) || !Array.isArray(report.probes)) {
+        throw Error('Invalid history');
+      }
+      if (!report.bins.some(b => b?.covered_ms > 0)) return finishReview('No coverage yet. Wait for more samples.');
+      drawReview(report);
+      result.hidden = false;
+      put('review-worst',worstGaps(report.worst));
+      finishReview('Review ready · Live status continues.');
+      if (document.activeElement === refreshButton) byId('review-worst').focus();
+    } catch {
+      if (request === pending) finishReview('Review failed. Refresh to try again.');
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  function closeReview() {
+    const loading = !!pending;
+    pending?.abort();
+    body.hidden = result.hidden = true;
+    opener.hidden = false;
+    opener.setAttribute('aria-expanded','false');
+    finishReview(loading ? 'Review closed. Late replies will be ignored.' : '');
+  }
+  opener.onclick = () => {
+    if (!body.hidden || !desk.model.online || opener.disabled) return;
+    opener.hidden = true;
+    opener.setAttribute('aria-expanded','true');
+    body.hidden = false;
+    refreshButton.focus();
+    loadReview();
+  };
+  refreshButton.onclick = () => {
+    if (!body.hidden && !refreshButton.disabled) loadReview();
+  };
+  byId('review-close').onclick = () => {
+    closeReview();
+    opener.focus();
+  };
+  function reviewState(m,reason,restart) {
+    const signal = m.data?.signal_path;
+    if (reason === 'view' && desk.view !== 'health' && !body.hidden) closeReview();
+    if (m.online && !signal && !body.hidden) closeReview();
+    if (m.online) {
+      opener.hidden = !body.hidden || !signal || signal.history === false;
+      byId('review-off').hidden = signal?.history !== false;
+    }
+    refreshButton.disabled = !m.online || signal?.history === false;
+    opener.disabled = signal?.history === false;
+    opener.setAttribute('aria-disabled',String(refreshButton.disabled));
+    byId('review-disconnected').hidden = m.online || result.hidden;
+    if (pending && (restart || refreshButton.disabled)) {
+      pending.abort();
+      finishReview(!m.online ? 'Review unavailable. Status stream stopped.' :
+        restart ? 'Bridge restarted. Refresh to review.' : 'Review cancelled.');
+    }
+  }
+
   function path(m) {
     const d = m.data || {}, g = m.game, r = d.render, p = d.wled_power;
     const input = num(d.packets_per_sec,' packets/s');
@@ -140,8 +382,10 @@ const healthView = (() => {
     put('inputStatus',m.online ? m.headline : 'Unavailable');
     put('target',target);
     put('renderStatus',m.stopped ? 'Check restarts' : r ? num(r.stalls,' stalls') : 'Unavailable');
-    put('frames',m.live === false ? 'No DDP' : m.output);
-    put('ddpStatus',num(d.ddp_frames_sent,' attempts'));
+    const attempts = plural(ddp?.frames_sent ?? d.ddp_frames_sent,'attempt');
+    const counts = attempts + (ddp && 'frames_complete' in ddp ? ' · '+num(ddp.frames_complete,' complete at socket') : '');
+    put('frames',m.output);
+    put('ddpStatus',counts+(m.errors > 0 ? ' · '+plural(m.errors,'packet error')+' total' : ''));
     put('device',m.online ? power : '—');
     put('reply',m.online ? reply : 'Unavailable');
     if (!m.online) {
@@ -168,8 +412,9 @@ const healthView = (() => {
     ]) : 'Renderer data unavailable');
     const timing = ddp?.send_us_avg > 0 || ddp?.send_us_max > 0;
     put('network',lines([
-      num(d.ddp_frames_sent,' attempts')+' · '+m.output,
-      'New errors '+num(m.delta)+' · Total reported '+num(m.errors),
+      counts+' · '+m.output,
+      ddp && 'frames_failed' in ddp && num(ddp.frames_partial,' partial')+' · '+num(ddp.frames_failed,' failed'),
+      'New errors '+num(Number.isFinite(m.errors) ? m.delta : null)+' · Total reported '+num(m.errors),
       timing ? 'Average / maximum '+num(ddp.send_us_avg)+' / '+num(ddp.send_us_max,' µs') : 'No send timing yet',
       'If errors increase, check the output path. Send attempts cannot confirm delivery.',
     ]));
@@ -268,9 +513,9 @@ const healthView = (() => {
     for (const e of open) {
       problems.push(lines([text(e.level)+' · '+eventName(e)+' · '+text(e.cls),
         explanation(e), text(e.kind)+' · '+text(e.msg), 'Since '+timestamp(e.since)+' · Last observed at receipt',
-        advice(e)]));
+        advice(e,d)]));
     }
-    if (m.delta) problems.push('DDP · '+m.delta+' new send errors. Check the output path.');
+    if (m.delta) problems.push('DDP · '+plural(m.delta,'new send error')+'. Check the local route and output settings.');
     if (errors) problems.push('Checks incomplete · '+num(a.errors)+' detector errors. Check bridge logs.');
     if (unavailable) problems.push(message);
     put('anomaly-open',problems.join('\n\n'));
@@ -282,6 +527,8 @@ const healthView = (() => {
     button.disabled = !m.online || busy || off;
     put('build-label',text(version?.label));
     put('build-info',objectBlock(version) ? Object.entries(version).map(([k,v]) => labelCase(k)+' · '+display(v)).join('\n') : '');
+    readings(m,reason);
+    reviewState(m,reason,restart);
     path(m);
     if (reason === 'snapshot' || reason === 'offline') record(m, restart, summaries.join(', ') || message);
   }

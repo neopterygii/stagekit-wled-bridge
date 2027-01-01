@@ -8,8 +8,54 @@
   <p id="anomaly-open"></p>
   <p id="anomaly-today" class="mono"></p>
 </section>
+<section class="panel" id="review-panel" hidden>
+  <div class="row"><h2>Signal path</h2><strong id="signal-output"></strong></div>
+  <p id="signal-window"></p>
+  <div id="priority-block" hidden>
+    <div class="row"><strong>Packet priority</strong><b id="packet-priority"></b></div>
+    <p id="priority-note"></p>
+    <details>
+      <summary>How to compare priority</summary>
+      <p>The bridge can ask the network to send lighting packets sooner. Controller checks use a separate connection.</p>
+      <p>With permission, set <code>DDP_PRIORITY=cs4</code> at startup. Set <code>DDP_PRIORITY=off</code> and restart between songs to turn it off.</p>
+      <p>Compare the same passage with both settings. Watch for freezes, beat timing and problems on other devices. Controller response time alone cannot show whether priority helped.</p>
+    </details>
+  </div>
+  <div id="controller-block" hidden>
+    <h3>WLED</h3>
+    <p id="controller-reading"></p>
+    <p id="controller-age"></p>
+  </div>
+  <button class="primary" id="review-open" aria-expanded="false" aria-controls="review-body">Review last minute</button>
+  <p id="review-off" hidden>Output history is off.</p>
+  <p id="review-disconnected" hidden>Status stream stopped. Reconnect to load a new review.</p>
+  <p id="review-status" role="status" aria-atomic="true"></p>
+</section>
+<section class="panel" id="review-body" hidden>
+  <div class="row">
+    <span id="review-time" class="label"></span>
+    <button id="review-refresh">Refresh review</button>
+  </div>
+  <div id="review-result" hidden>
+    <h2 id="review-worst" tabindex="-1"></h2>
+    <figure>
+      <div id="review-bars" aria-hidden="true"></div>
+      <div class="row mono" aria-hidden="true"><span>−60 s</span><span>−30 s</span><span>End</span></div>
+      <figcaption id="review-key"></figcaption>
+    </figure>
+    <p id="review-last" class="mono"></p>
+    <h3>Controller samples</h3>
+    <p id="review-probes"></p>
+    <p id="review-info"></p>
+    <details>
+      <summary>Read each second</summary>
+      <p id="review-seconds" class="mono"></p>
+    </details>
+  </div>
+  <button id="review-close">Close review</button>
+</section>
 <section class="panel">
-  <h2>Signal path</h2>
+  <h2 id="path-heading">Signal path</h2>
   <h3>YARG</h3><p id="packets"></p>
   <h3>Renderer</h3><p id="renderer-timing"></p>
   <h3>DDP</h3><p id="network"></p>
