@@ -62,8 +62,9 @@ synthetic input: a vocal, bonus or paused sweep shines through a blackout, and
 stopping a test can leave the strip dark when the game returns on the same cue.
 
 **Pushes 5 to 7** ([plan](docs/design/pushes-5-to-7.md), Codex Astra and Claude, 2026-12-31).
-Push 5, Catch the skip (`feature`, `bugfix`): IN PROGRESS (Codex and Claude, 2027-01-01; built
-on `push5/integration`, not merged; priority not yet tried with light packets on the rig). Pushes 6, Recover cleanly (`hardening`), and 7, Full circuit
+Push 5, Catch the skip (`feature`, `bugfix`): DONE (Codex and Claude, 56c01f4);
+not yet seen on the rig. Its packet priority (`DDP_PRIORITY=cs4`) is off and needs the
+trial in `tools/RUNBOOK.md`. Pushes 6, Recover cleanly (`hardening`), and 7, Full circuit
 (`feature`): OPEN.
 
 In order:
@@ -146,6 +147,48 @@ says what would reopen it.
 
 Everything closed before November 2026, and every `DONE` write-up, is in
 [`BACKLOG_ARCHIVE.md`](BACKLOG_ARCHIVE.md).
+
+---
+
+## DONE (Codex and Claude, 56c01f4) `bugfix` — Running a test after YARG stops raises a false "Idle look did not start"
+
+**Closed 2027-01-01 by push 5.** On loopback the old bridge raises the warning as
+the test starts and the new one stays quiet.
+
+**Raised:** 2026-12-31 by the operator, on v1.2.0 (`78abd02`).
+
+**Symptom.** Starting a dashboard test some time after a session shows
+`idle_failed`: "no sender for 905s, output still live". The handover to idle had
+worked; the test is what is driving the strip.
+
+**Evidence** (local time):
+
+| Time | Event |
+|---|---|
+| 14:24:56 | YARG quiet for 18 s; bridge logs the idle preset handed to the device |
+| 14:38:18 | A test starts, bridge logs `live`; `idle_failed` is raised the same second (816 s) |
+| Later | Status reads `test_active: true`, `connected: false`, `output_live: true`; warning still open |
+
+**Cause.** The `idle_failed` condition in `anomalies.py` checks how long the
+sender has been gone and `output_live`, but not `test_active`. A test
+legitimately makes output live with no sender, so once YARG has been gone for
+the grace period plus `IDLE_FAIL_EXTRA_S`, any test trips it at once.
+
+**Fix.** Time the condition from the later of sender loss and test end, and hold
+it off while `test_active`. Checking `test_active` alone is not enough: output
+stays live for the grace period after a test, with the sender still long gone,
+so the warning would fire as the test ends.
+
+**Done when** tests in `tests/test_anomalies.py` show:
+
+- no warning during a test started long after the sender left;
+- no warning in the normal grace period after that test ends;
+- a warning when output stays live past the limit after a test ends;
+- the existing warning after a real sender loss still fires.
+
+**Also:** the card advises "Compare renderer work and gaps with the frame
+budget", the generic `bridge` hint in `dashboard/health.js`. It does not help
+with a failed handover; give `idle_failed` its own hint.
 
 ---
 
@@ -548,6 +591,39 @@ pattern, and nothing here tests it.
 To classify them, leave `tools/wled_soak.py log` sampling the powered-off strip
 for a day or more, then run `analyse`; it records both timings and at this rate
 should catch a few.
+
+### Finding 2026-12-31: heavy stutter seen, with a slow WiFi path and a clean bridge
+
+The operator saw the lights stutter a lot during a session (14:13 to 14:24
+local, three songs, v1.2.0 `78abd02`, WLED 16.1.0).
+
+| Side | Evidence |
+|---|---|
+| Bridge, during the songs | 60 fps in every song summary; no `render_stutter` event |
+| Device, during the songs | three `wled_slow_http` warnings: 704, 603 and 1218 ms |
+| Ping, wired host to controller, minutes after | 60 of 60 replies; 126 ms average, 663 ms worst |
+| Ping, later, during a test pattern | 100 of 100 replies; 67 ms average, 523 ms worst; 71 over one 16.7 ms frame, 21 over 100 ms |
+| TCP connect, minutes after | controller 120 ms median, 1244 ms worst; two wired hosts under 1 ms |
+| WiFi | -50 dBm, channel 1, modem sleep off |
+
+**Reading: class 1, transport, is the leading explanation.** Ping and the TCP
+handshake are answered below WLED's `loop()`, and both are slow. Delay varying
+by several frame times would bunch and gap DDP frames, which looks like stutter.
+The link was measured after the songs, not during them, and frame arrival at
+the controller was not measured. A fault in this board's radio (class 2) is not
+excluded.
+
+It comes in bursts: usually 0 to 2 `wled_slow_http` warnings on days that had
+any until mid-December, then 63 (12-19), 40 (12-27), 162 (12-29) and 78 by 14:31
+on 12-31. Most were with no song playing.
+
+**Next:**
+
+- Operator: move the 2.4 GHz radio off channel 1, then repeat the ping and play
+  a song. A few ms and no stutter points to the channel; no change points to the
+  controller's radio or something near it.
+- Code, done in push 5: record `tcp_ms` in the bridge's own poll (`protocol/wled_api.py`), so
+  the warning stops reading "TCP connect None ms" and separates the classes.
 
 ---
 
