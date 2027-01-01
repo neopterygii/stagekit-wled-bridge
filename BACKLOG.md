@@ -61,6 +61,9 @@ DONE
 synthetic input: a vocal, bonus or paused sweep shines through a blackout, and
 stopping a test can leave the strip dark when the game returns on the same cue.
 
+**Design of pushes 5 to 7** (`feature`, `hardening`): IN PROGRESS (Codex Astra, 2026-12-31;
+branch `design/pushes-5-7`).
+
 In order:
 
 1. **W4's optional MQTT half** (`feature`). The read-only state shipped with
