@@ -16,6 +16,8 @@ services:
       # WLED controller IP
       WLED_HOST: "192.168.0.53"
       WLED_DDP_PORT: "4048"
+      # Optional IPv4 packet priority (off or cs4)
+      DDP_PRIORITY: "off"
       # Strip config
       LED_COUNT: "120"
       # Render settings

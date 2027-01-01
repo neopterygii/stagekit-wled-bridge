@@ -20,9 +20,12 @@ Pure stdlib — no requests library needed. Every call is blocking HTTP with a
 short timeout and is expected to be run via `asyncio.to_thread`.
 """
 
+import http.client
 import json
 import logging
+import socket
 import time
+import urllib.parse
 import urllib.request
 import urllib.error
 
@@ -212,17 +215,72 @@ class WLEDApi:
     def fetch_wifi_info(self) -> dict:
         """Fetch WiFi diagnostics from /json/info. Returns {} on failure."""
         start = time.monotonic()
-        data = self._get("/info")
-        if data is None:
+        sample = {
+            "started_mono": start, "resolve_ms": None, "tcp_ms": None,
+            "http_ms": None, "failed_phase": None,
+        }
+        phase = "resolve"
+        conn = None
+        try:
+            url = urllib.parse.urlsplit(f"{self._base_url}/info")
+            conn = http.client.HTTPConnection(url.netloc, timeout=3)
+            addresses = socket.getaddrinfo(conn.host, conn.port, type=socket.SOCK_STREAM)
+            if not addresses:
+                raise OSError("no addresses")
+            family, kind, proto, _, address = addresses[0]
+            resolved = time.monotonic()
+            sample["resolve_ms"] = round((resolved - start) * 1000, 1)
+
+            # Hand HTTP the connected socket so it cannot resolve or dial a second time.
+            phase = "connect"
+            conn.sock = socket.socket(family, kind, proto)
+            conn.sock.settimeout(conn.timeout)
+            conn.sock.connect(address)
+            sample["tcp_ms"] = round((time.monotonic() - resolved) * 1000, 1)
+
+            phase = "reply"
+            conn.request("GET", url.path, headers={"Connection": "close"})
+            with conn.getresponse() as response:
+                if not 200 <= response.status < 300:
+                    raise http.client.HTTPException("unsuccessful status")
+                phase = "body"
+                body = response.read()
+                received = time.monotonic()
+
+            phase = "decode"
+            data = json.loads(body)
+            if not isinstance(data, dict):
+                raise ValueError("expected an info object")
+        except (OSError, http.client.HTTPException, ValueError, RecursionError):
+            end = time.monotonic()
+            if phase == "resolve":
+                sample["resolve_ms"] = round((end - start) * 1000, 1)
+            elif phase == "connect":
+                sample["tcp_ms"] = round((end - resolved) * 1000, 1)
+            self.reachable = False
             self.wifi_info = {}
-            self.device_info = {"error": "no reply to /json/info"}
+            self.device_info = {
+                **sample, "ended_mono": end, "failed_phase": phase,
+                "error": "no reply to /json/info",
+            }
             return {}
-        wifi = data.get("wifi", {})
+        finally:
+            if conn is not None:
+                conn.close()
+
+        wifi = data.get("wifi")
+        leds = data.get("leds")
+        if not isinstance(wifi, dict):
+            wifi = {}
+        if not isinstance(leds, dict):
+            leds = {}
+        self.reachable = True
         self.device_info = {
-            "http_ms": round((time.monotonic() - start) * 1000, 1),
+            **sample, "ended_mono": time.monotonic(),
+            "http_ms": round((received - start) * 1000, 1),
             "live": data.get("live"), "lm": data.get("lm"), "lip": data.get("lip"),
             "uptime": data.get("uptime"), "freeheap": data.get("freeheap"),
-            "rssi": wifi.get("rssi"), "fps": (data.get("leds") or {}).get("fps"),
+            "rssi": wifi.get("rssi"), "fps": leds.get("fps"),
         }
         self.wifi_info = {
             "signal": wifi.get("signal", 0),

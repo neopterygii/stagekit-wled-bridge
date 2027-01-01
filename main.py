@@ -25,7 +25,7 @@ from pathlib import Path
 
 from config import (
     YARG_LISTEN_HOST, YARG_LISTEN_PORT,
-    WLED_HOST, WLED_DDP_PORT,
+    WLED_HOST, WLED_DDP_PORT, DDP_PRIORITY,
     LED_COUNT,
     STATUS_HOST, STATUS_PORT,
     IDLE_TIMEOUT,
@@ -1670,7 +1670,7 @@ async def main() -> int:
     log.info("  Status page: http://%s:%d/", STATUS_HOST, STATUS_PORT)
 
     engine = CueEngine()
-    sender = DDPSender(WLED_HOST, WLED_DDP_PORT)
+    sender = DDPSender(WLED_HOST, WLED_DDP_PORT, DDP_PRIORITY)
     wled_api = WLEDApi(WLED_HOST)
     tracker = StatusTracker()
     settings = BridgeSettings()

@@ -33,6 +33,7 @@ YARG_LISTEN_PORT = _env_int("YARG_LISTEN_PORT", 36107, min_val=1, max_val=65535)
 # WLED target
 WLED_HOST = os.environ.get("WLED_HOST", "192.168.1.100")
 WLED_DDP_PORT = _env_int("WLED_DDP_PORT", 4048, min_val=1, max_val=65535)
+DDP_PRIORITY = os.environ.get("DDP_PRIORITY", "off")
 
 # LED strip
 LED_COUNT = _env_int("LED_COUNT", 120, min_val=1, max_val=10000)
