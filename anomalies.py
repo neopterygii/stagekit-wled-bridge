@@ -451,10 +451,12 @@ class Detector:
                   f"strobe {snap.get('strobe_hz')} Hz in {scene}")
 
         # handing back to idle
-        grace = _get(snap, "wled_power", "grace", default=15) or 15
-        self.cond(t, "idle_failed", self.connected_ever and gone_s > 0 and snap.get("output_live")
-                  and gone_s >= grace + IDLE_FAIL_EXTRA_S, 0,
-                  f"no sender for {gone_s:.0f}s, output still live")
+        grace = _get(snap, "wled_power", "grace", default=15)
+        # Even a whole test between samples restarts the idle allowance.
+        quiet = min(gone_s, _get(snap, "test_ended_age_s", default=gone_s))
+        self.cond(t, "idle_failed", self.connected_ever and not snap.get("test_active")
+                  and snap.get("output_live") and quiet >= grace + IDLE_FAIL_EXTRA_S, 0,
+                  f"output still live after {quiet:.0f}s without sender or test ({grace}s grace)")
         self.cond(t, "held_orphan", bool(snap.get("cue_held")) and gone_s >= 60, 0,
                   f"{cue} still held {gone_s:.0f}s after the sender left")
 

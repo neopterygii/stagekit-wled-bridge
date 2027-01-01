@@ -60,5 +60,8 @@ ANOMALY_DETECTION = os.environ.get("ANOMALY_DETECTION", "1").strip().lower() not
 # The night's anomaly log, one file per day. Evidence captures go to CAPTURE_DIR/anomalies/.
 ANOMALY_DIR = os.environ.get("ANOMALY_DIR", "/data/anomalies")
 
+# Keep the last complete second for live diagnostics even when minute review is disabled.
+OUTPUT_HISTORY = os.environ.get("OUTPUT_HISTORY", "1").strip().lower() not in ("0", "false", "no", "off")
+
 # Logging
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()

@@ -399,8 +399,10 @@ class WLEDPowerManager:
     """
 
     def __init__(self, wled_api: WLEDApi, idle_timeout: int,
-                 settings=None, led_count: int = LED_COUNT):
+                 settings=None, led_count: int = LED_COUNT, history=None, bridge_ip=""):
         self._api = wled_api
+        self._history = history
+        self._bridge_ip = bridge_ip
         self._idle_timeout = idle_timeout  # seconds, 0 = disabled
         self._settings = settings
         self._led_count = led_count
@@ -783,6 +785,12 @@ class WLEDPowerManager:
                 log.exception("WLED watchdog crashed — restarting in 5s")
                 await asyncio.sleep(5)
 
+    def _sample_info(self):
+        start = time.monotonic()
+        self._api.fetch_wifi_info()
+        if self._history is not None and self._api.device_info is not None:
+            self._history.probe(self._api.device_info, start, time.monotonic(), self._bridge_ip)
+
     async def _watchdog_run(self):
         # Capability lists first: the dashboard's idle-look editor offers the
         # firmware's own effects and palettes, and the realtime timeout it
@@ -791,7 +799,7 @@ class WLEDPowerManager:
 
         # Initial reachability check (non-blocking)
         self._adopt_device_state(await asyncio.to_thread(self._api.is_on))
-        await asyncio.to_thread(self._api.fetch_wifi_info)
+        await asyncio.to_thread(self._sample_info)
 
         # Do not make a live sender wait for the first watchdog tick. Activity
         # may have arrived while the initial HTTP probes were in flight.
@@ -822,7 +830,7 @@ class WLEDPowerManager:
             if check_counter >= 6:
                 check_counter = 0
                 self._adopt_device_state(await asyncio.to_thread(self._api.is_on))
-                await asyncio.to_thread(self._api.fetch_wifi_info)
+                await asyncio.to_thread(self._sample_info)
                 # Adoption may have queued a look for a strip someone else
                 # powered on. Apply it here rather than on the next tick.
                 await self._process_pending_power()
@@ -887,6 +895,7 @@ class RenderThread(threading.Thread):
         self._mapper = mapper
         self._sender = sender
         self._tracker = tracker
+        self._history = tracker.history
         self._settings = settings
         self._wled_power = wled_power
         self._active = False
@@ -1032,6 +1041,7 @@ class RenderThread(threading.Thread):
             work_ms = (frame_end - frame_start) * 1000.0
             gap_ms = (frame_start - last_frame_time) * 1000.0
             last_frame_time = frame_start
+            self._history.work(work_ms)
 
             idx = self._frames_rendered % self._STATS_WINDOW
             if len(self._work_times) >= self._STATS_WINDOW:
@@ -1132,6 +1142,7 @@ class RenderThread(threading.Thread):
         # source of a dashboard that showed a moving wash while the strip sat
         # dark. Everything below the gate is skipped, and the preview says why.
         live = self._wled_power.output_enabled
+        self._history.frame(DeviceMode.LIVE if live else self._wled_power.mode, fps)
 
         # Calibration mode times out on the clock, not on frames sent, so it
         # also expires while the strip is idle between songs.
@@ -1308,7 +1319,8 @@ class RenderThread(threading.Thread):
         # Send DDP every frame while we are driving the strip (no dedup —
         # WiFi can drop UDP packets, so always resend like LedFx does). The
         # gate was checked above; reaching here means it was open.
-        self._sender.send_pixels(pixel_data)
+        result = self._sender.send_pixels(pixel_data)
+        self._history.sent(result)
         ddp_sent = True
         self._levels[self._levels_n % LEVEL_RING] = sum(pixel_data) / len(pixel_data)
         self._levels_n += 1
@@ -1572,7 +1584,7 @@ PIDS_EVERY = 60.0
 
 
 def wire_anomalies(tracker, protocol, wled_api, capture_dir, anomaly_dir, loop,
-                   clock=time.time):
+                   clock=time.time, bridge_ip=None):
     """Build the bridge's AnomalyLog and hook it into the status loop. Returns the log.
 
     The render thread is read through `tracker.render_thread` on every snapshot, never
@@ -1621,7 +1633,9 @@ def wire_anomalies(tracker, protocol, wled_api, capture_dir, anomaly_dir, loop,
             write()
         return name
 
-    anomaly_log = AnomalyLog(directory=anomaly_dir, bridge_ip=_bridge_ip_toward(WLED_HOST),
+    if bridge_ip is None:
+        bridge_ip = _bridge_ip_toward(WLED_HOST)
+    anomaly_log = AnomalyLog(directory=anomaly_dir, bridge_ip=bridge_ip,
                              on_evidence=on_evidence, clock=clock)
 
     def on_snapshot(data: dict):
@@ -1673,11 +1687,13 @@ async def main() -> int:
     sender = DDPSender(WLED_HOST, WLED_DDP_PORT)
     wled_api = WLEDApi(WLED_HOST)
     tracker = StatusTracker()
+    bridge_ip = await asyncio.to_thread(_bridge_ip_toward, WLED_HOST)
     settings = BridgeSettings()
     # The power manager reads the operator's idle look and grace period, so it
     # is built after settings rather than before.
     wled_power = WLEDPowerManager(wled_api, IDLE_TIMEOUT,
-                                  settings=settings, led_count=LED_COUNT)
+                                  settings=settings, led_count=LED_COUNT,
+                                  history=tracker.history, bridge_ip=bridge_ip)
     capture = CaptureController(CAPTURE_DIR)
     status_server = StatusServer(tracker, STATUS_HOST, STATUS_PORT, engine=engine,
                                  wled_power=wled_power, settings=settings,
@@ -1717,7 +1733,7 @@ async def main() -> int:
 
     if ANOMALY_DETECTION:
         anomaly_log = wire_anomalies(tracker, protocol, wled_api,
-                                     CAPTURE_DIR, ANOMALY_DIR, loop)
+                                     CAPTURE_DIR, ANOMALY_DIR, loop, bridge_ip=bridge_ip)
         log.info("  Anomaly detection: on (log %s, evidence %s/anomalies, bridge seen as %s)",
                  ANOMALY_DIR, CAPTURE_DIR, anomaly_log.det.bridge_ip or "unknown")
     else:
