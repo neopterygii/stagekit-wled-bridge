@@ -62,20 +62,94 @@ uncorrected systematic offset — only the delta matters.)
 Then power cycle and re-measure. A large difference across the power cycle is
 the reproduction.
 
+## Try DDP priority
+
+Leave `DDP_PRIORITY=off` for normal use. If the strip holds still and then
+jumps on Wi-Fi, you can try asking the access point to serve the light
+packets sooner. Get the network owner's OK first. The request can cost
+another client time. Pings are not light packets. A faster ping cannot
+tell you when the strip changed.
+
+1. Pick a part of a song with a clear beat and a short blackout. Note the
+   playback settings and leave the controller, access point, channel, strip
+   length, FPS, palette, trim and other traffic the same within each pair.
+2. Leave `OUTPUT_HISTORY=1` for the review. Set `DDP_PRIORITY=off` in the
+   bridge environment. Restart between songs (recreate the container if
+   you edited its environment). Give it the same warm-up each time.
+   Check **Health → Packet priority** on every run. **Health shows the
+   local mark only.** The access point can ignore or clear it. For the
+   CS4 runs look for **CS4 set locally**. If unavailable, restore off.
+3. With YARG closed, choose **Sweep** in **Check**, set 120 BPM and
+   select **Start test**. Let it run for 30 seconds.
+   Watch from playing distance. Count freezes and jumps. Stop the test,
+   then play the same song passage each time. Watch for missed blackouts,
+   late cuts and drift against the beat. Have someone else watch too if
+   possible. Note any trouble on a second device using the same network.
+4. Within a minute of a skip, open **Health → Review last minute**. Note
+   the second, input gaps during play, render work and gaps, incomplete
+   sends and send gaps against the target. Check for a different sender,
+   an uptime reset or a slow controller check nearby. A long local gap
+   can explain a hitch before the packets leave. Steady local sends still
+   leave delivery and the display loop open. Compare the check's TCP setup
+   and full reply times using the [soak guide](#long-run-soak). Save your
+   notes before restarting.
+5. Repeat with `DDP_PRIORITY=cs4`, then repeat the pair in reverse order
+   (CS4 first, off second). Restart between runs, even for the two CS4 runs.
+   Try both quiet and busy periods. Include a pair with extra probes off.
+   Repeat enough times to see how much two runs of the same setting vary.
+
+**Undo** by setting `DDP_PRIORITY=off` and restarting between songs. Confirm
+**Off** in Health. Revert if motion gets worse, cuts slip or another
+client suffers. Leave it off if the results are mixed or receiver timing
+is missing. Watching the strip can expose a regression on its own.
+
+**Optional measurements.** Use an indexed moving pattern at 60 fps and the
+same song. Match outgoing and received DDP by payload and order with clocks
+in sync. Sequence numbers repeat every 15 frames. Check DSCP on departure
+and, if available, the access point's downlink queue and retry counters.
+A receiver on the same radio path can screen for improvement. For the real
+strip, pair controller timestamps where available with high-speed video or
+a light sensor synchronized to the beat. Compare p95, p99 and worst gaps,
+missing or reversed frames and a second client's latency and loss. Keep
+CS4 only if both receiver timing and visible motion improve repeatedly
+beyond normal variation, with cuts, beat timing, healthy runs and other
+clients at least as good.
+
+**Offline comparison.** Run `python -m tools.link_model` from the project
+root. It renders 12 seconds of Sweep and injects delays and losses in memory.
+In the queue model a second client sends 80 packets every 500 ms. Each packet
+takes 1 ms. Across 500 burst offsets, giving waiting DDP first choice every
+fourth slot brings the mean worst arrival gap from 89 to 20 ms. The other
+client's mean packet completion time rises from 40.5 to 43.0 ms. Ignoring
+the mark gives the original result. Real Wi-Fi service varies.
+
 ## Long-run soak
 
 ```bash
 # Sample device + bridge onto one timeline. Survives a dropped session.
 .venv/bin/python -m tools.wled_soak log --out soak.jsonl --interval 60 --duration 6h
 
-# Read it back — trends, per-hour degradation, transport-vs-firmware verdict,
+# Read it back — trends, per-hour degradation, TCP and HTTP timing,
 # realtime-latch detection, counter resets that would void deltas.
 .venv/bin/python -m tools.wled_soak analyse soak.jsonl
 ```
 
+The soak opens a bare TCP connection, then makes a separate HTTP request.
+Compare connect times during the slowest tenth of replies with the rest.
+A slow connect points to the network path or the controller's network
+stack. A quick connect leaves later network delay and application work
+open. Since the probes use separate connections, subtracting their times
+cannot isolate firmware work. Health times setup and reply on the same
+connection, so it can locate the slow phase of that check. Neither check
+measures when a DDP frame arrived or when the strip changed.
+
+Compare bridge render gaps and send times over the same period. A rise
+shows a local delay worth investigating. Flat readings still leave the
+path and controller open. Signal strength alone cannot show congestion.
+
 ## Latency, decomposed
 
-Answers "is it the bridge, the network, or the device". Healthy values measured
+Compare the whole path with a direct send to WLED. Healthy values measured
 2026-07-28 in brackets.
 
 ```bash
@@ -98,8 +172,8 @@ Through the websocket peek every step latency includes up to one push interval
 (~44 ms measured, so ~22 ms on average) of waiting for the next frame. The
 summary prints the observed interval.
 
-The gap between those two is the bridge's own contribution — ~120 ms of it was
-the cue crossfade, which was a flat 250 ms until 2026-07-29.
+The difference estimates the extra time through the bridge, including the
+cue crossfade. The two runs also differ in packet timing and network load.
 
 **That is now `settings.cue_fade_ms` (default 120 ms) with per-cue overrides in
 `settings.CUE_FADE_MS_OVERRIDES`**, so this measurement depends on which cue

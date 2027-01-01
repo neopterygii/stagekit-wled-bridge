@@ -2,7 +2,7 @@
 
 The tool exists to answer one question — is the device drifting while the host
 stays flat — so the tests cover the parts that would quietly give a wrong
-answer: duration parsing, sampling both sides through a stubbed HTTP layer,
+answer: duration parsing, sampling both sides through stubbed TCP and HTTP probes,
 surviving an unreachable endpoint mid-run, and the analysis that flags counter
 resets, trends, and the realtime latch.
 
@@ -12,6 +12,7 @@ Run: python -m pytest tests/test_wled_soak.py -v
 import json
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -26,7 +27,7 @@ INFO = {
     "leds": {"fps": 0, "pwr": 220},
     "live": True,
     "lm": "DDP",
-    "lip": "192.168.0.230",
+    "lip": "",
     "wifi": {"rssi": -33, "signal": 100, "channel": 6},
     "ws": 1,
     "ndc": 2,
@@ -51,12 +52,24 @@ STATUS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def block_network(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("unstubbed network access")
+
+    monkeypatch.setattr(wled_soak.socket, "socket", unexpected)
+    monkeypatch.setattr(wled_soak.urllib.request, "urlopen", unexpected)
+    monkeypatch.setattr(wled_soak, "_last_http_ms", None)
+
+
 @pytest.fixture
-def stub_http(monkeypatch):
-    """Route _get_json through a dict of url-substring -> payload-or-error."""
+def stub_probes(monkeypatch):
+    """Give the bare connect a fixed time and route HTTP by URL substring."""
+    monkeypatch.setattr(wled_soak, "tcp_rtt_ms", lambda host: 8.0)
     routes = {}
 
     def fake_get(url, timeout=5.0):
+        wled_soak._last_http_ms = 12.5
         for needle, payload in routes.items():
             if needle in url:
                 if isinstance(payload, Exception):
@@ -85,9 +98,10 @@ def test_parse_duration_rejects_junk(text):
 
 # --- sampling ---------------------------------------------------------------
 
-def test_sample_wled_pulls_the_fields_that_could_move(stub_http):
-    stub_http["/json/info"] = INFO
-    got = wled_soak.sample_wled("192.168.0.53")
+def test_sample_wled_pulls_the_fields_that_could_move(stub_probes):
+    stub_probes["/json/info"] = INFO
+    got = wled_soak.sample_wled("")
+    assert got["tcp_ms"] == 8.0
     assert got["freeheap"] == 181156
     assert got["fps"] == 0
     assert got["rssi"] == -33
@@ -95,45 +109,31 @@ def test_sample_wled_pulls_the_fields_that_could_move(stub_http):
     assert "error" not in got
 
 
-def test_sample_bridge_flattens_nested_render_stats(stub_http):
-    stub_http["/api/status"] = STATUS
-    got = wled_soak.sample_bridge("192.168.0.230:36180")
+def test_sample_bridge_flattens_nested_render_stats(stub_probes):
+    stub_probes["/api/status"] = STATUS
+    got = wled_soak.sample_bridge("")
     assert got["ddp_frames_sent"] == 61114
     assert got["render_gap_ms_max"] == 17.45
     assert got["ddp_send_us_max"] == 42.4
     assert got["send_errors"] == 0
 
 
-def test_samples_carry_the_http_round_trip(stub_http):
-    # An ESP32 serves HTTP from the same loop as the strip, so a slow reply is
-    # a signal about the device, not just about the network.
-    stub_http["/json/info"] = INFO
-    stub_http["/api/status"] = STATUS
-    monkey = wled_soak._get_json
-
-    def timed(url, timeout=5.0):
-        wled_soak._last_http_ms = 12.5
-        data, err = monkey(url, timeout)
-        wled_soak._last_http_ms = 12.5
-        return data, err
-
-    wled_soak._get_json = timed
-    try:
-        assert wled_soak.sample_wled("h")["http_ms"] == 12.5
-        assert wled_soak.sample_bridge("h")["http_ms"] == 12.5
-    finally:
-        wled_soak._get_json = monkey
+def test_samples_carry_the_http_round_trip(stub_probes):
+    stub_probes["/json/info"] = INFO
+    stub_probes["/api/status"] = STATUS
+    assert wled_soak.sample_wled("")["http_ms"] == 12.5
+    assert wled_soak.sample_bridge("")["http_ms"] == 12.5
 
 
-def test_an_unreachable_side_records_a_reason_rather_than_raising(stub_http):
-    stub_http["/json/info"] = OSError("host unreachable")
-    assert "error" in wled_soak.sample_wled("192.168.0.53")
-    assert "error" in wled_soak.sample_bridge("nope:1")
+def test_an_unreachable_side_records_a_reason_rather_than_raising(stub_probes):
+    stub_probes["/json/info"] = OSError("host unreachable")
+    assert "error" in wled_soak.sample_wled("")
+    assert "error" in wled_soak.sample_bridge("")
 
 
-def test_log_writes_one_flushed_jsonl_row_per_sample(tmp_path, stub_http):
-    stub_http["/json/info"] = INFO
-    stub_http["/api/status"] = STATUS
+def test_log_writes_one_flushed_jsonl_row_per_sample(tmp_path, stub_probes):
+    stub_probes["/json/info"] = INFO
+    stub_probes["/api/status"] = STATUS
     out = tmp_path / "soak.jsonl"
 
     written = wled_soak.run_log("w", "b", str(out), interval=0.01,
@@ -147,9 +147,9 @@ def test_log_writes_one_flushed_jsonl_row_per_sample(tmp_path, stub_http):
     assert "wall" in rows[0] and rows[0]["t"] == pytest.approx(0.0, abs=1.0)
 
 
-def test_log_appends_so_a_resumed_soak_keeps_earlier_samples(tmp_path, stub_http):
-    stub_http["/json/info"] = INFO
-    stub_http["/api/status"] = STATUS
+def test_log_appends_so_a_resumed_soak_keeps_earlier_samples(tmp_path, stub_probes):
+    stub_probes["/json/info"] = INFO
+    stub_probes["/api/status"] = STATUS
     out = tmp_path / "soak.jsonl"
 
     wled_soak.run_log("w", "b", str(out), 0.01, 0.0, quiet=True)
@@ -158,7 +158,7 @@ def test_log_appends_so_a_resumed_soak_keeps_earlier_samples(tmp_path, stub_http
     assert len(out.read_text().strip().splitlines()) == 2
 
 
-def test_log_rejects_a_non_positive_interval(tmp_path, stub_http):
+def test_log_rejects_a_non_positive_interval(tmp_path, stub_probes):
     with pytest.raises(ValueError):
         wled_soak.run_log("w", "b", str(tmp_path / "s.jsonl"), 0, None, quiet=True)
 
@@ -272,25 +272,27 @@ def _row2(t, *, http, tcp, rssi=-53, **kw):
     return r
 
 
-def test_tcp_rtt_returns_none_when_the_connect_fails():
-    # Port 1 on localhost: refused fast, no network dependency.
-    assert wled_soak.tcp_rtt_ms("127.0.0.1", port=1, timeout=0.5) is None
+def test_tcp_rtt_returns_none_when_the_connect_fails(monkeypatch):
+    sock = Mock()
+    sock.connect.side_effect = ConnectionRefusedError
+    monkeypatch.setattr(wled_soak.socket, "socket", lambda: sock)
+    assert wled_soak.tcp_rtt_ms("") is None
+    sock.connect.assert_called_once()
+    sock.close.assert_called_once()
 
 
-def test_network_implicated_when_tcp_rises_with_http(tmp_path):
+def test_slow_connect_leaves_path_and_stack_open(tmp_path):
     rows = [_row2(i * 30, http=40, tcp=8) for i in range(18)]
     rows += [_row2((18 + i) * 30, http=600, tcp=400) for i in range(2)]
     report = "\n".join(wled_soak.analyse(_write(tmp_path, rows)))
-    assert "network path is implicated" in report
-    assert "wired board would likely help" in report
+    assert "network path or the controller's network stack" in report
 
 
-def test_firmware_implicated_when_tcp_stays_flat(tmp_path):
+def test_quick_connect_leaves_later_delay_open(tmp_path):
     rows = [_row2(i * 30, http=40, tcp=8) for i in range(18)]
     rows += [_row2((18 + i) * 30, http=600, tcp=9) for i in range(2)]
     report = "\n".join(wled_soak.analyse(_write(tmp_path, rows)))
-    assert "main loop is blocking" in report
-    assert "would NOT fix this on its own" in report
+    assert "later network delay or application work" in report
 
 
 def test_transport_section_always_warns_that_rssi_cannot_see_congestion(tmp_path):
